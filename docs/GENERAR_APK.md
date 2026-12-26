@@ -23,7 +23,7 @@ Sin estas tres cosas no se puede terminar. Pídelas al responsable del servidor.
 | Qué | Cómo saber si ya lo tienes |
 |---|---|
 | El código con los cambios de diciembre | Existe el archivo `hooks/useMyLocation.ts`. Si no está, tienes la versión anterior: no compiles todavía |
-| El archivo `app-estudiantes.env` | Tiene la dirección del servidor. Debe llegarte por privado: no lo subas a Git |
+| El archivo `app-estudiantes.env` | Apunta a `api.pedromaps.canchasya.pe` y trae la clave del tiempo real. Debe llegarte por privado: no lo subas a Git. Si dice `sslip.io`, es el anterior: pide el nuevo |
 | Servidor encendido y una cuenta con correo y contraseña | Solo hace falta para el paso 6. El servidor suele estar apagado para no gastar |
 
 ## 2. Herramientas
@@ -85,15 +85,15 @@ Agrega el identificador para el ingreso con Google, que ya está en el repositor
 Add-Content .env "EXPO_PUBLIC_WEB_CLIENT_ID=$(node -p "require('./android/app/google-services.json').client[0].oauth_client.find(o => o.client_type === 3).client_id")"
 ```
 
-El `.env` debe quedar con estas seis variables, todas con valor:
+El `.env` debe quedar así, con las seis variables:
 
 ```text
-EXPO_PUBLIC_API_URL
-EXPO_PUBLIC_BROADCAST_KEY
-EXPO_PUBLIC_BROADCAST_HOST
-EXPO_PUBLIC_BROADCAST_PORT
-EXPO_PUBLIC_BROADCAST_SECURE
-EXPO_PUBLIC_WEB_CLIENT_ID
+EXPO_PUBLIC_API_URL=https://api.pedromaps.canchasya.pe/api
+EXPO_PUBLIC_BROADCAST_KEY=<la que viene en app-estudiantes.env>
+EXPO_PUBLIC_BROADCAST_HOST=api.pedromaps.canchasya.pe
+EXPO_PUBLIC_BROADCAST_PORT=443
+EXPO_PUBLIC_BROADCAST_SECURE=true
+EXPO_PUBLIC_WEB_CLIENT_ID=<la que agregó el comando anterior>
 ```
 
 Estos valores **se graban dentro del APK al compilar**. Si cambia el `.env`, hay que compilar de nuevo.
@@ -144,7 +144,7 @@ También puedes copiar el APK al teléfono y abrirlo; Android pedirá permitir l
 
 ## 6. Probar en el teléfono
 
-Avisa al responsable para que encienda el servidor y ponga buses simulados a circular. Antes de empezar, abre en el navegador del teléfono la dirección de `EXPO_PUBLIC_API_URL`, cambiando `/api` por `/up`. Si no carga, el servidor sigue apagado.
+Avisa al responsable para que encienda el servidor y ponga buses simulados a circular. Antes de empezar, abre <https://api.pedromaps.canchasya.pe/up> en el navegador del teléfono. Si no carga, el servidor sigue apagado.
 
 Lo marcado con ★ solo se puede comprobar en un teléfono real: es lo más importante.
 
@@ -202,7 +202,7 @@ Revísalo antes de enviarlo: puede contener datos de otras aplicaciones del tel�
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` o "App no instalada" | Hay otra versión con distinta firma: desinstálala primero |
 | Mapa gris con el logotipo de Google | La clave de Google Maps no admite esta app. Busca `Authorization failure` en el registro |
 | `DEVELOPER_ERROR` al ingresar con Google | La firma o `EXPO_PUBLIC_WEB_CLIENT_ID` no coinciden con Firebase |
-| "No se pudo conectar con el servidor" | El servidor está apagado o cambió de dirección: pide el `app-estudiantes.env` actual |
+| "No se pudo conectar con el servidor" | El servidor está apagado, o el APK se compiló con otra dirección. La correcta es `api.pedromaps.canchasya.pe` |
 | Funciona en desarrollo, pero no con un servidor `http://` | El APK de esta guía solo admite `https://` |
 
 ## Reglas para el agente
