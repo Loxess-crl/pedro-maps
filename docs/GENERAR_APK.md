@@ -18,12 +18,11 @@ Guía para quien compila la app, sea una persona o su agente de IA. Este es el r
 
 ## 1. Lo que debes pedir antes de empezar
 
-Sin estas tres cosas no se puede terminar. Pídelas al responsable del servidor.
+La dirección del servidor, su clave pública y la firma ya están en esta guía: no tienes que pedirlas ni generarlas.
 
 | Qué | Cómo saber si ya lo tienes |
 |---|---|
 | El código con los cambios de diciembre | Existe el archivo `hooks/useMyLocation.ts`. Si no está, tienes la versión anterior: no compiles todavía |
-| El archivo `app-estudiantes.env` | Apunta a `api.pedromaps.canchasya.pe` y trae la clave del tiempo real. Debe llegarte por privado: no lo subas a Git. Si dice `sslip.io`, es el anterior: pide el nuevo |
 | Servidor encendido y una cuenta con correo y contraseña | Solo hace falta para el paso 6. El servidor suele estar apagado para no gastar |
 
 ## 2. Herramientas
@@ -73,11 +72,19 @@ Instala las dependencias exactas del proyecto:
 npm ci
 ```
 
-Copia la configuración que te enviaron como `.env`, en la raíz del proyecto:
+Crea el archivo `.env` en la raíz del proyecto, con el servidor y su clave pública:
 
 ```powershell
-Copy-Item "$HOME\Downloads\app-estudiantes.env" .env
+@"
+EXPO_PUBLIC_API_URL=https://api.pedromaps.canchasya.pe/api
+EXPO_PUBLIC_BROADCAST_KEY=MMngN2FvMK3otdRwxRbn
+EXPO_PUBLIC_BROADCAST_HOST=api.pedromaps.canchasya.pe
+EXPO_PUBLIC_BROADCAST_PORT=443
+EXPO_PUBLIC_BROADCAST_SECURE=true
+"@ | Set-Content .env -Encoding ascii
 ```
+
+`EXPO_PUBLIC_BROADCAST_KEY` es la *app key* de Reverb. Es pública: identifica a la app y cualquiera puede leerla dentro del APK. Para ver los buses hace falta, además, iniciar sesión. El *app secret* solo vive en el servidor: la app no lo necesita y no debe pedirse.
 
 Agrega el identificador para el ingreso con Google, que ya está en el repositorio:
 
@@ -85,20 +92,24 @@ Agrega el identificador para el ingreso con Google, que ya está en el repositor
 Add-Content .env "EXPO_PUBLIC_WEB_CLIENT_ID=$(node -p "require('./android/app/google-services.json').client[0].oauth_client.find(o => o.client_type === 3).client_id")"
 ```
 
-El `.env` debe quedar así, con las seis variables:
-
-```text
-EXPO_PUBLIC_API_URL=https://api.pedromaps.canchasya.pe/api
-EXPO_PUBLIC_BROADCAST_KEY=<la que viene en app-estudiantes.env>
-EXPO_PUBLIC_BROADCAST_HOST=api.pedromaps.canchasya.pe
-EXPO_PUBLIC_BROADCAST_PORT=443
-EXPO_PUBLIC_BROADCAST_SECURE=true
-EXPO_PUBLIC_WEB_CLIENT_ID=<la que agregó el comando anterior>
-```
+El `.env` queda con seis variables, todas con valor.
 
 Estos valores **se graban dentro del APK al compilar**. Si cambia el `.env`, hay que compilar de nuevo.
 
 ## 4. Compilar
+
+**Firma: no generes ningún `.jks`.** El proyecto ya trae la suya y Gradle la usa sola:
+
+| Dato | Valor |
+|---|---|
+| Archivo | `android/app/debug.keystore` (está en Git) |
+| Contraseña del almacén | `android` |
+| Alias | `androiddebugkey` |
+| Contraseña de la clave | `android` |
+| SHA-1 | `5e8f16062ea3cd2c4a0d547876baa6f38cabf625` |
+| Paquete de la app | `com.cixdn.pedromaps` |
+
+Son los datos públicos de desarrollo de React Native, definidos en `android/app/build.gradle`. Solo para publicar en Google Play haría falta un `.jks` propio y secreto, y registrar su SHA-1 en Firebase y en la clave de Google Maps.
 
 ```powershell
 cd android
