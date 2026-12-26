@@ -1,0 +1,217 @@
+# Generar el APK de PedroMaps y probarlo en un teléfono
+
+Guía para quien compila la app, sea una persona o su agente de IA. Este es el resultado esperado:
+
+1. Un `app-release.apk` que apunta al servidor real y contiene los cambios de diciembre de 2026.
+2. La app instalada en un teléfono Android, con la [lista de pruebas](#6-probar-en-el-teléfono) completada.
+3. Un [informe](#7-qué-informar) de lo que funcionó y lo que no.
+
+## Qué está comprobado y qué no
+
+| Parte | Estado (26/12/2026) |
+|---|---|
+| `npm ci` con el `package-lock.json` | Comprobado en simulación, con Node 26 |
+| Empaquetado del código para Android, con el mismo comando que usa Gradle | Comprobado |
+| Pantallas, tiempo real, permisos y errores | Probados en un navegador, con GPS y buses simulados |
+| **Compilación nativa (Gradle, NDK)** | **Sin probar.** Las versiones de esta guía salen de los archivos del proyecto |
+| **App instalada en un teléfono** | **Sin probar** |
+
+## 1. Lo que debes pedir antes de empezar
+
+Sin estas tres cosas no se puede terminar. Pídelas al responsable del servidor.
+
+| Qué | Cómo saber si ya lo tienes |
+|---|---|
+| El código con los cambios de diciembre | Existe el archivo `hooks/useMyLocation.ts`. Si no está, tienes la versión anterior: no compiles todavía |
+| El archivo `app-estudiantes.env` | Tiene la dirección del servidor. Debe llegarte por privado: no lo subas a Git |
+| Servidor encendido y una cuenta con correo y contraseña | Solo hace falta para el paso 6. El servidor suele estar apagado para no gastar |
+
+## 2. Herramientas
+
+| Herramienta | Versión |
+|---|---|
+| Node.js | 20 o superior |
+| JDK | 17 o 21. Con uno más nuevo, Gradle 8.13 puede fallar |
+| Android SDK Platform | 35 |
+| Android Build-Tools | 35.0.0 |
+| Android NDK | 27.1.12297006 (descarga de 781 MB en Windows) |
+| CMake | 3.22.1 |
+| Espacio libre | Unos 15 GB (estimado) |
+
+Gradle 8.13 se descarga solo. Con Android Studio, lo demás se instala en **Settings > Languages & Frameworks > Android SDK > SDK Tools**, marcando **Show Package Details** para elegir la versión exacta.
+
+> **Para el agente:** las descargas del SDK exigen aceptar la licencia de Google. Pide permiso a la persona antes de descargar y de aceptarla.
+
+Desde PowerShell, ajusta las dos rutas a tu PC:
+
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+```
+
+Las variables duran mientras esa ventana esté abierta. Confirma la versión del JDK con `& "$env:JAVA_HOME\bin\java.exe" -version`.
+
+## 3. Preparar el proyecto
+
+**En Windows usa una ruta corta y fuera de OneDrive**, por ejemplo `C:\pm`. La compilación crea rutas muy largas y miles de archivos; Windows falla al pasar de 260 caracteres.
+
+```powershell
+git clone https://github.com/Loxess-crl/pedro-maps.git C:\pm
+cd C:\pm
+```
+
+Cámbiate a la rama que te indiquen y confirma que tienes la versión nueva. Debe responder `True`:
+
+```powershell
+Test-Path hooks\useMyLocation.ts
+```
+
+Instala las dependencias exactas del proyecto:
+
+```powershell
+npm ci
+```
+
+Copia la configuración que te enviaron como `.env`, en la raíz del proyecto:
+
+```powershell
+Copy-Item "$HOME\Downloads\app-estudiantes.env" .env
+```
+
+Agrega el identificador para el ingreso con Google, que ya está en el repositorio:
+
+```powershell
+Add-Content .env "EXPO_PUBLIC_WEB_CLIENT_ID=$(node -p "require('./android/app/google-services.json').client[0].oauth_client.find(o => o.client_type === 3).client_id")"
+```
+
+El `.env` debe quedar con estas seis variables, todas con valor:
+
+```text
+EXPO_PUBLIC_API_URL
+EXPO_PUBLIC_BROADCAST_KEY
+EXPO_PUBLIC_BROADCAST_HOST
+EXPO_PUBLIC_BROADCAST_PORT
+EXPO_PUBLIC_BROADCAST_SECURE
+EXPO_PUBLIC_WEB_CLIENT_ID
+```
+
+Estos valores **se graban dentro del APK al compilar**. Si cambia el `.env`, hay que compilar de nuevo.
+
+## 4. Compilar
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a"
+cd ..
+```
+
+- `arm64-v8a` sirve para casi todos los teléfonos actuales y compila más rápido. Para uno antiguo de 32 bits usa `"-PreactNativeArchitectures=armeabi-v7a,arm64-v8a"`.
+- Si la PC se pone lenta, agrega `--max-workers=2`.
+- En macOS o Linux: `sh ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a`.
+
+El resultado queda en `android/app/build/outputs/apk/release/app-release.apk`.
+
+## 5. Revisar el APK antes de instalarlo
+
+**Servidor y versión.** Extrae el código y comprueba lo que lleva dentro:
+
+```powershell
+mkdir revisa
+& "$env:SystemRoot\System32\tar.exe" -xf android\app\build\outputs\apk\release\app-release.apk -C revisa assets/index.android.bundle
+node -e "const fs=require('fs'); const b=fs.readFileSync('revisa/assets/index.android.bundle'); const env=fs.readFileSync('.env','utf8'); const dato=n=>env.match(new RegExp(n+'=(.+)'))[1].trim(); console.log('servidor:', b.includes(dato('BROADCAST_HOST')), '| Google:', b.includes(dato('WEB_CLIENT_ID')), '| version nueva:', b.includes('Cuenta Desactivada'))"
+```
+
+Los tres valores deben ser `true`. Después borra la carpeta `revisa`. En macOS o Linux, para extraer usa `unzip`.
+
+**Firma.** Google reconoce la app por ella:
+
+```powershell
+& "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --print-certs android\app\build\outputs\apk\release\app-release.apk
+```
+
+El SHA-1 debe ser `5e8f16062ea3cd2c4a0d547876baa6f38cabf625`. Es la firma de `android/app/debug.keystore`, ya registrada en `google-services.json`. Con otra firma falla el ingreso con Google y puede fallar el mapa.
+
+Esa firma es la de desarrollo de React Native y es pública: sirve para probar, **no para publicar en Google Play**.
+
+**Instalar.** Con el teléfono conectado y la depuración USB activada:
+
+```powershell
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r android\app\build\outputs\apk\release\app-release.apk
+```
+
+También puedes copiar el APK al teléfono y abrirlo; Android pedirá permitir la instalación desde esa fuente.
+
+## 6. Probar en el teléfono
+
+Avisa al responsable para que encienda el servidor y ponga buses simulados a circular. Antes de empezar, abre en el navegador del teléfono la dirección de `EXPO_PUBLIC_API_URL`, cambiando `/api` por `/up`. Si no carga, el servidor sigue apagado.
+
+Lo marcado con ★ solo se puede comprobar en un teléfono real: es lo más importante.
+
+| # | Qué hacer | Qué debe pasar |
+|---|---|---|
+| 1 | Abrir la app e ingresar con correo y contraseña | Entra al mapa |
+| 2 ★ | Mirar el mapa principal | Se ven las calles de Google Maps, no un fondo gris |
+| 3 ★ | Aceptar el permiso de ubicación | Aparece tu punto azul; al caminar puede convertirse en una flecha |
+| 4 ★ | Tocar el botón redondo de arriba a la derecha | El mapa se centra en ti |
+| 5 | Esperar con buses circulando | Se mueven cada 5 segundos |
+| 6 | Tocar un bus | Placa, ruta, capacidad y hora de llegada a cada paradero |
+| 7 ★ | Bloquear la pantalla un minuto y desbloquear | Se reconecta solo en pocos segundos |
+| 8 ★ | Pasar de WiFi a datos móviles | Puede decir "Sin conexión. Reintentando…"; se recupera en menos de un minuto |
+| 9 | Activar el modo avión y quitarlo | Igual que el anterior |
+| 10 | Abrir Rutas y una ruta | Trazo, paraderos y tu ubicación |
+| 11 | Abrir Horarios | Muestra el día de hoy; el menú inferior no tapa el final |
+| 12 | Publicar un aviso desde el panel y abrir Notificaciones | El aviso aparece |
+| 13 ★ | Desinstalar, reinstalar y **negar** el permiso de ubicación | Todo funciona, sin tu punto azul |
+| 14 ★ | Tocar otra vez el botón de ubicación y volver a negar | Explica para qué se usa y ofrece abrir los ajustes |
+| 15 ★ | Apagar la ubicación del teléfono y tocar el botón | Android ofrece encenderla o la app avisa que no pudo ubicarte |
+| 16 | Cerrar sesión | Vuelve al ingreso |
+
+**Es normal por ahora:**
+
+- El ingreso con Google falla mientras el servidor no tenga la cuenta de servicio de Firebase.
+- No llegan avisos con la app cerrada: no hay notificaciones push.
+- La app no tiene pantalla de registro. Las cuentas de prueba se crean desde el panel.
+
+## 7. Qué informar
+
+- Modelo del teléfono y versión de Android.
+- Número de cada prueba que falló, qué se vio y una captura.
+- Rama y commit compilados: `git rev-parse --short HEAD`.
+- Cualquier cambio que hiciera falta en el proyecto para compilar.
+
+Si la app se cierra sola o el mapa sale gris, guarda el registro justo después:
+
+```powershell
+& "$env:ANDROID_HOME\platform-tools\adb.exe" logcat -d *:E > registro.txt
+```
+
+Revísalo antes de enviarlo: puede contener datos de otras aplicaciones del teléfono.
+
+## Problemas frecuentes
+
+| Mensaje o síntoma | Causa y solución |
+|---|---|
+| `SDK location not found` | Falta `ANDROID_HOME` en esa ventana |
+| `licences have not been accepted` | La persona debe aceptar las licencias: `sdkmanager.bat --licenses` |
+| `Filename longer than 260 characters`, o `ninja` se repite sin terminar | La ruta es muy larga: mueve el proyecto a `C:\pm` |
+| `Unsupported class file major version` | El JDK es muy nuevo: usa el 17 o el 21 |
+| `OutOfMemoryError` o `Metaspace` | Agrega `"-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"` |
+| La app se cierra al abrir, con `Missing EXPO_PUBLIC_API_URL` | Se compiló sin `.env`: créalo y compila de nuevo |
+| Se cambió el `.env` y la app sigue con el valor anterior | Gradle no detecta ese cambio. Sin la variable `CI` definida, compila con `.\gradlew.bat :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a"` |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` o "App no instalada" | Hay otra versión con distinta firma: desinstálala primero |
+| Mapa gris con el logotipo de Google | La clave de Google Maps no admite esta app. Busca `Authorization failure` en el registro |
+| `DEVELOPER_ERROR` al ingresar con Google | La firma o `EXPO_PUBLIC_WEB_CLIENT_ID` no coinciden con Firebase |
+| "No se pudo conectar con el servidor" | El servidor está apagado o cambió de dirección: pide el `app-estudiantes.env` actual |
+| Funciona en desarrollo, pero no con un servidor `http://` | El APK de esta guía solo admite `https://` |
+
+## Reglas para el agente
+
+- **No ejecutes `expo prebuild`.** La carpeta `android/` está en Git con su configuración; `prebuild` puede sobrescribirla.
+- **No actualices dependencias.** `expo install --check` sugiere versiones menores más nuevas; no hacen falta para compilar, y lo probado son las actuales.
+- **No crees otra firma** ni cambies `debug.keystore`, `applicationId` o `google-services.json`.
+- **No subas a Git** el `.env`, el APK ni el registro del teléfono. **El repositorio es público.**
+- No publiques el APK en sitios abiertos: envíalo directamente a quien vaya a probarlo.
+- Si hace falta cambiar código, hazlo en una rama aparte y explica el motivo en el informe.
+- La ubicación del estudiante **nunca debe enviarse al servidor**. Es una decisión del proyecto; ver `hooks/useMyLocation.ts`.
+- No marques una prueba como correcta si no se vio en el teléfono.

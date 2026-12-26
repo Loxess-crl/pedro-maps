@@ -1,4 +1,10 @@
-# Welcome to your Expo app 👋
+# PedroMaps — app de estudiantes
+
+Para generar el APK e instalarlo en un teléfono, sigue [docs/GENERAR_APK.md](docs/GENERAR_APK.md).
+
+---
+
+## Welcome to your Expo app 👋
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
