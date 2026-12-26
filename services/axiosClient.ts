@@ -1,13 +1,25 @@
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
+import { API_BASE_URL } from "@/config/config";
 import SecureStoreService from "./secureStoreService";
 
-let showErrorCallback: (() => void) | null = null;
+export type SessionProblem = "expired" | "inactive";
 
-export function setErrorHandler(callback: () => void) {
+// What the API answers (403) when an administrator deactivated the account.
+const INACTIVE_ACCOUNT_MESSAGE = "Usuario no activo";
+
+let showErrorCallback: ((problem: SessionProblem) => void) | null = null;
+
+export function setErrorHandler(callback: (problem: SessionProblem) => void) {
   showErrorCallback = callback;
 }
 
-const baseURL = "http://192.168.47.248/api";
+if (!API_BASE_URL) {
+  throw new Error(
+    "Missing EXPO_PUBLIC_API_URL. Configure the API URL including the /api prefix."
+  );
+}
+
+const baseURL = API_BASE_URL;
 const axiosClient = axios.create({
   baseURL,
   headers: {
@@ -28,16 +40,41 @@ axiosClient.interceptors.request.use(async (config) => {
 axiosClient.interceptors.response.use(
   (res) => res,
   (err) => {
-    console.log("Axios error:", err);
-    console.log("Axios error response:", showErrorCallback);
-    if (err.response?.status === 401 && showErrorCallback) {
-      showErrorCallback();
+    console.log("API request failed:", err.response?.status ?? err.message);
+    // Without a token it is a failed login, not an expired session. Closing an
+    // expired session also fails, and the user already knows it expired.
+    const hadSession =
+      Boolean(err.config?.headers?.Authorization) &&
+      err.config?.url !== "/auth/logout";
+    if (hadSession && err.response?.status === 401) {
+      showErrorCallback?.("expired");
+    } else if (
+      hadSession &&
+      err.response?.status === 403 &&
+      err.response.data?.message === INACTIVE_ACCOUNT_MESSAGE
+    ) {
+      showErrorCallback?.("inactive");
     }
     return Promise.reject(err);
   }
 );
 
 export default axiosClient;
+
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  if (!isAxiosError(error)) {
+    return error instanceof Error ? error.message : fallback;
+  }
+  if (!error.response) {
+    return "No se pudo conectar con el servidor. Revisa tu conexión a Internet.";
+  }
+  if (error.response.status === 429) {
+    return "Demasiados intentos. Espera un minuto y vuelve a probar.";
+  }
+  const { errors, message } = error.response.data ?? {};
+  const [firstError] = Object.values<string[]>(errors ?? {}).flat();
+  return firstError || message || fallback;
+}
 
 export const axiosClientWithoutToken = axios.create({
   baseURL,

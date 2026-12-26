@@ -79,16 +79,20 @@ const ScheduleCard: React.FC<{ schedule: Schedule; index: number }> = ({
           <View className="bg-slate-50 rounded-xl p-3">
             <View className="flex-row items-center">
               <Ionicons
-                name="person-circle-outline"
+                name="bus-outline"
                 size={28}
                 color="#2873b4"
                 className="mr-2"
               />
               <View>
                 <Text className="text-slate-700 text-sm font-medium">
-                  {schedule.driver.name} {schedule.driver.ln_pat}
+                  {schedule.transport_unit?.plate ?? "Bus por asignar"}
                 </Text>
-                <Text className="text-slate-500 text-xs">Conductor</Text>
+                {schedule.transport_unit && (
+                  <Text className="text-slate-500 text-xs">
+                    Capacidad: {schedule.transport_unit.capacity} pasajeros
+                  </Text>
+                )}
               </View>
             </View>
           </View>
@@ -183,10 +187,13 @@ const ErrorState: React.FC<{ onRefresh: () => void }> = ({ onRefresh }) => (
 
 export default function WeeklyScheduleScreen() {
   const [selectedWeek, setSelectedWeek] = useState(new Date());
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [selectedDay, setSelectedDay] = useState<number | null>(
+    new Date().getDay()
+  );
 
   const params = useMemo(() => {
-    const formatDate = (date: Date) => date.toISOString().split("T")[0];
+    // Local dates: toISOString() is UTC and shifts them a day in Peru.
+    const formatDate = (date: Date) => format(date, "yyyy-MM-dd");
     const start = startOfWeek(selectedWeek, { weekStartsOn: 1 });
     const end = endOfWeek(selectedWeek, { weekStartsOn: 1 });
 
@@ -202,7 +209,10 @@ export default function WeeklyScheduleScreen() {
     if (!schedules) return {};
     const grouped: GroupedSchedules = {};
     schedules.forEach((schedule) => {
-      const dayKey = schedule.sh_weekday;
+      // Schedules for one specific date have no weekday. sh_date is a plain
+      // date, so it is read in UTC to avoid moving it to the previous day.
+      const dayKey =
+        schedule.sh_weekday ?? new Date(schedule.sh_date!).getUTCDay();
       if (!grouped[dayKey]) grouped[dayKey] = [];
       grouped[dayKey].push(schedule);
     });
@@ -234,12 +244,7 @@ export default function WeeklyScheduleScreen() {
   const renderWeekOverview = () => {
     const start = startOfWeek(selectedWeek, { weekStartsOn: 1 });
     return (
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        className="mb-6"
-        contentContainerStyle={{ paddingHorizontal: 20 }}
-      >
+      <View className="mb-6 px-4 flex-row gap-1.5">
         {[1, 2, 3, 4, 5, 6, 0].map((dayNum) => {
           const dayDate = new Date(start);
           dayDate.setDate(start.getDate() + (dayNum === 0 ? 6 : dayNum - 1));
@@ -251,7 +256,7 @@ export default function WeeklyScheduleScreen() {
             <Pressable
               key={dayNum}
               onPress={() => setSelectedDay(isSelectedDay ? null : dayNum)}
-              className={`mr-3 p-3 rounded-2xl min-w-[64px] items-center border-2 transition-all duration-300 ${
+              className={`flex-1 py-3 rounded-2xl items-center border-2 transition-all duration-300 ${
                 isSelectedDay
                   ? "bg-[#2873b4] border-[#2873b4]"
                   : "bg-white border-slate-200"
@@ -281,7 +286,7 @@ export default function WeeklyScheduleScreen() {
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
     );
   };
 
@@ -289,7 +294,8 @@ export default function WeeklyScheduleScreen() {
     (dayNumber: number) => {
       const daySchedules = groupedSchedules[dayNumber];
       if (!daySchedules || daySchedules.length === 0) return null;
-      if (selectedDay && selectedDay !== dayNumber) return null;
+      // Sunday is 0, so compare with null.
+      if (selectedDay !== null && selectedDay !== dayNumber) return null;
 
       return (
         <Animated.View
@@ -326,15 +332,16 @@ export default function WeeklyScheduleScreen() {
       return <EmptyState onRefresh={refresh} />;
     }
 
-    const content = selectedDay
-      ? renderDaySection(selectedDay)
-      : [1, 2, 3, 4, 5, 6, 0].map(renderDaySection);
+    const content =
+      selectedDay !== null
+        ? renderDaySection(selectedDay)
+        : [1, 2, 3, 4, 5, 6, 0].map(renderDaySection);
 
     const hasContent = Array.isArray(content)
       ? content.some((c) => c !== null)
       : content !== null;
 
-    if (!hasContent && selectedDay) {
+    if (!hasContent && selectedDay !== null) {
       return (
         <View className="items-center justify-center py-16 px-5">
           <View className="bg-primary/10 rounded-full p-5 mb-5">
@@ -387,7 +394,10 @@ export default function WeeklyScheduleScreen() {
             </TouchableOpacity>
 
             <Pressable
-              onPress={() => setSelectedWeek(new Date())}
+              onPress={() => {
+                setSelectedWeek(new Date());
+                setSelectedDay(new Date().getDay());
+              }}
               className="px-4 py-2"
             >
               <Text className="text-white text-lg font-bold text-center">
@@ -418,7 +428,7 @@ export default function WeeklyScheduleScreen() {
         }
         showsVerticalScrollIndicator={false}
       >
-        <View className="bg-white rounded-t-3xl pt-6 min-h-screen">
+        <View className="bg-white rounded-t-3xl pt-6 pb-24 min-h-screen">
           {!isLoading && !error && schedules && renderWeekOverview()}
           <MainContent />
         </View>

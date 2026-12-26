@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
+import { getApiErrorMessage } from "@/services/axiosClient";
 import { AntDesign, Ionicons } from "@expo/vector-icons";
 import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import { useRouter } from "expo-router";
@@ -83,22 +84,32 @@ export const SignUpScreen: React.FC = () => {
   );
 
   const handleGoogleLogin = async () => {
-    const { data, type } = await GoogleSignin.signIn();
-    if (type !== "success") {
-      Alert.alert("Error", "No se pudo iniciar sesión con Google");
-      return;
+    let idToken: string | null = null;
+    try {
+      // Otherwise Google reuses the last account without letting the user choose.
+      await GoogleSignin.signOut();
+      const response = await GoogleSignin.signIn();
+      // The user closed the account picker.
+      if (response.type !== "success") return;
+      idToken = response.data.idToken;
+    } catch (error) {
+      console.log("Google sign-in failed:", error);
     }
-    if (!data) {
-      Alert.alert("Error", "No se pudo obtener la información de Google");
+
+    if (!idToken) {
+      Alert.alert(
+        "Error",
+        "No se pudo iniciar sesión con Google. Ingresa con tu correo y contraseña."
+      );
     } else {
       setIsLoading(true);
       try {
-        await loginWithFirebase(data.idToken ?? "");
+        await loginWithFirebase(idToken);
       } catch (error) {
-        const errorMessage =
-          error instanceof Error
-            ? error.message
-            : "Error al iniciar sesión. Verifica tus credenciales.";
+        const errorMessage = getApiErrorMessage(
+          error,
+          "Error al iniciar sesión. Verifica tus credenciales."
+        );
 
         setErrors({ general: errorMessage });
 
@@ -123,10 +134,10 @@ export const SignUpScreen: React.FC = () => {
     try {
       await login(formData.email.trim(), formData.password);
     } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Error al iniciar sesión. Verifica tus credenciales.";
+      const errorMessage = getApiErrorMessage(
+        error,
+        "Error al iniciar sesión. Verifica tus credenciales."
+      );
 
       setErrors({ general: errorMessage });
 
@@ -291,6 +302,9 @@ export const SignUpScreen: React.FC = () => {
                 Continuar con Google
               </Text>
             </Pressable>
+            <Text className="text-muted-foreground text-xs text-center">
+              Usa tu correo institucional (@unprg.edu.pe)
+            </Text>
           </View>
         </View>
       </ScrollView>

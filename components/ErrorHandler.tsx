@@ -11,18 +11,33 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
-import { setErrorHandler } from "@/services/axiosClient";
+import { SessionProblem, setErrorHandler } from "@/services/axiosClient";
 import { FontAwesome } from "@expo/vector-icons";
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Text } from "./ui/text";
 
+const MESSAGES: Record<SessionProblem, { title: string; body: string }> = {
+  expired: {
+    title: "Sesión Expirada",
+    body: "Tu sesión ha expirado por motivos de seguridad. Por favor, inicia sesión nuevamente para continuar.",
+  },
+  inactive: {
+    title: "Cuenta Desactivada",
+    body: "Tu cuenta fue desactivada. Comunícate con la administración o inicia sesión con otra cuenta.",
+  },
+};
+
 export const ErrorHandler = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [problem, setProblem] = useState<SessionProblem>("expired");
   const { logout } = useAuth();
 
   useEffect(() => {
-    setErrorHandler(() => setIsModalOpen(true));
+    setErrorHandler((newProblem) => {
+      setProblem(newProblem);
+      setIsModalOpen(true);
+    });
   }, []);
 
   const handleLogout = () => {
@@ -33,10 +48,6 @@ export const ErrorHandler = () => {
   const handleCancel = () => {
     setIsModalOpen(false);
   };
-
-  useEffect(() => {
-    console.log("ErrorHandler mounted", isModalOpen);
-  }, [isModalOpen]);
 
   return (
     <AlertDialog open={isModalOpen} onOpenChange={setIsModalOpen}>
@@ -53,15 +64,14 @@ export const ErrorHandler = () => {
 
           <AlertDialogTitle className="text-center">
             <Text className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-              Sesión Expirada
+              {MESSAGES[problem].title}
             </Text>
           </AlertDialogTitle>
         </AlertDialogHeader>
 
         <AlertDialogDescription className="text-center py-4">
           <Text className="text-gray-600 dark:text-gray-400">
-            Tu sesión ha expirado por motivos de seguridad. Por favor, inicia
-            sesión nuevamente para continuar.
+            {MESSAGES[problem].body}
           </Text>
         </AlertDialogDescription>
 

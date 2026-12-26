@@ -6,7 +6,6 @@ interface extraParams {
   start_date: string;
   end_date: string;
   route_id?: number;
-  driver_id?: number;
 }
 
 const scheduleRoute = ApiRoutes.SCHEDULE;

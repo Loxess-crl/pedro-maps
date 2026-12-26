@@ -1,7 +1,7 @@
 export interface Event {
-  id: string;
+  id: number;
   description: string;
-  expires_at: string;
+  expires_at: string | null;
   name: string;
   severity: SeverityLevel;
   start_at: string;

@@ -2,15 +2,21 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
+import { useAppActive } from "@/hooks/useAppActive";
 import { useEvents } from "@/hooks/useEvent";
 import { Event, SeverityLevel } from "@/interfaces/event.interface";
 import { cn } from "@/lib/utils";
-import { connectToPrivateChannel, disconnectWS } from "@/services/wsService";
+import {
+  connectToPrivateChannel,
+  disconnectWS,
+  EventNotificationPayload,
+} from "@/services/wsService";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { formatRelative } from "date-fns";
 import { es } from "date-fns/locale";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useEffect, useRef, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   RefreshControl,
   SafeAreaView,
@@ -23,64 +29,60 @@ import {
 const EVENTS_CHANNEL = "private-EventChannel";
 
 const EventsPage = () => {
-  const { data, isLoading, error, refresh } = useEvents();
+  const isAppActive = useAppActive();
+  const { data, isLoading, error, refresh, reload } = useEvents();
   const [wsConnected, setWsConnected] = useState(false);
   const [hasNewEvents, setHasNewEvents] = useState(false);
-  const refreshTimeoutRef = useRef<number | null>(null);
+  const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // WebSocket connection for real-time event updates
-  useEffect(() => {
-    let mounted = true;
+  useFocusEffect(
+    useCallback(() => {
+      if (!isAppActive) return;
+      let mounted = true;
 
-    const connectWebSocket = async () => {
-      try {
-        await connectToPrivateChannel(EVENTS_CHANNEL, (payload: any) => {
-          console.log("📬 Evento recibido en EventChannel:", payload);
-          console.log("📬 Tipo de payload:", typeof payload);
-          console.log(
-            "📬 Contenido completo:",
-            JSON.stringify(payload, null, 2)
-          );
+      const connectWebSocket = async () => {
+        try {
+          await connectToPrivateChannel<EventNotificationPayload>(
+            EVENTS_CHANNEL,
+            () => {
+              if (!mounted) return;
 
-          // Cuando llega cualquier evento relacionado con notificaciones, activamos el indicador
-          if (mounted) {
-            console.log("📬 Activando indicador de nuevos eventos...");
-            setHasNewEvents(true);
-
-            // Auto-refresh después de un breve delay para mostrar el indicador
-            if (refreshTimeoutRef.current) {
-              clearTimeout(refreshTimeoutRef.current);
-            }
-
-            refreshTimeoutRef.current = setTimeout(() => {
-              if (mounted) {
-                console.log("📬 Ejecutando refresh de eventos...");
-                refresh();
-                setHasNewEvents(false);
+              setHasNewEvents(true);
+              if (refreshTimeoutRef.current) {
+                clearTimeout(refreshTimeoutRef.current);
               }
-            }, 1500); // 1.5 segundos para mostrar el indicador
-          }
-        });
 
-        if (mounted) {
-          console.log("✅ WebSocket conectado para eventos");
-          setWsConnected(true);
+              refreshTimeoutRef.current = setTimeout(() => {
+                if (mounted) {
+                  void reload();
+                  setHasNewEvents(false);
+                }
+              }, 1500);
+            },
+            (connected) => {
+              if (!mounted) return;
+              setWsConnected(connected);
+              // Brings the events published while it was not listening.
+              if (connected) void reload();
+            }
+          );
+        } catch (error) {
+          console.log("Error conectando WebSocket para eventos:", error);
         }
-      } catch (error) {
-        console.log("❌ Error conectando WebSocket para eventos:", error);
-      }
-    };
-    connectWebSocket();
+      };
+      void connectWebSocket();
 
-    return () => {
-      mounted = false;
-      if (refreshTimeoutRef.current) {
-        clearTimeout(refreshTimeoutRef.current);
-      }
-      disconnectWS();
-      setWsConnected(false);
-    };
-  }, [refresh]);
+      return () => {
+        mounted = false;
+        if (refreshTimeoutRef.current) {
+          clearTimeout(refreshTimeoutRef.current);
+        }
+        disconnectWS();
+        setWsConnected(false);
+      };
+    }, [isAppActive, reload])
+  );
 
   // Clean up timeout on unmount
   useEffect(() => {
@@ -113,7 +115,7 @@ const EventsPage = () => {
           badgeVariant: "outline" as const,
           badgeColor: "bg-amber-100 border-amber-200",
           label: "Media",
-          icon: "warning-outline",
+          icon: "warning-amber",
           iconColor: "#f59e0b",
         };
       case "H":
@@ -124,7 +126,7 @@ const EventsPage = () => {
           badgeVariant: "destructive" as const,
           badgeColor: "bg-orange-100 border-orange-200",
           label: "Alta",
-          icon: "alert-circle-outline",
+          icon: "error-outline",
           iconColor: "#ea580c",
         };
       case "C":
@@ -135,7 +137,7 @@ const EventsPage = () => {
           badgeVariant: "destructive" as const,
           badgeColor: "bg-red-100 border-red-200",
           label: "Crítica",
-          icon: "alert-outline",
+          icon: "report-gmailerrorred",
           iconColor: "#dc2626",
         };
       default:
@@ -146,7 +148,7 @@ const EventsPage = () => {
           badgeVariant: "outline" as const,
           badgeColor: "bg-slate-100 border-slate-200",
           label: "Desconocida",
-          icon: "help-circle-outline",
+          icon: "help-outline",
           iconColor: "#64748b",
         };
     }
@@ -163,7 +165,8 @@ const EventsPage = () => {
   };
 
   // Check if event is expired
-  const isEventExpired = (expiresAt: string) => {
+  const isEventExpired = (expiresAt: string | null) => {
+    if (!expiresAt) return false;
     try {
       return new Date(expiresAt) < new Date();
     } catch {
@@ -172,12 +175,11 @@ const EventsPage = () => {
   };
 
   // Check if event is active (between start_at and expires_at)
-  const isEventActive = (startAt: string, expiresAt: string) => {
+  const isEventActive = (startAt: string, expiresAt: string | null) => {
     try {
       const now = new Date();
       const start = new Date(startAt);
-      const expires = new Date(expiresAt);
-      return now >= start && now <= expires;
+      return now >= start && (!expiresAt || now <= new Date(expiresAt));
     } catch {
       return false;
     }
@@ -323,7 +325,9 @@ const EventsPage = () => {
                       expired ? "text-red-600 font-semibold" : "text-slate-500"
                     )}
                   >
-                    {getRelativeTime(item.expires_at)}
+                    {item.expires_at
+                      ? getRelativeTime(item.expires_at)
+                      : "Sin expiración"}
                   </Text>
                 </View>
               </View>
@@ -442,6 +446,12 @@ const EventsPage = () => {
     </View>
   );
 
+  // Active first, then upcoming, then expired.
+  const getEventOrder = (event: Event) => {
+    if (isEventExpired(event.expires_at)) return 2;
+    return isEventActive(event.start_at, event.expires_at) ? 0 : 1;
+  };
+
   const getActiveEventsCount = () => {
     if (!data) return 0;
     return data.filter((event) =>
@@ -452,7 +462,9 @@ const EventsPage = () => {
   const getCriticalEventsCount = () => {
     if (!data) return 0;
     return data.filter(
-      (event) => event.severity === "C" || event.severity === "H"
+      (event) =>
+        (event.severity === "C" || event.severity === "H") &&
+        isEventActive(event.start_at, event.expires_at)
     ).length;
   };
 
@@ -613,7 +625,7 @@ const EventsPage = () => {
                 </Text>
               </View>
             </View>
-            <View className="flex-row items-center space-x-3">
+            <View className="flex-1 flex-row flex-wrap items-center justify-end gap-2 ml-2">
               {/* WebSocket connection indicator */}
               <View className="flex-row items-center">
                 <View
@@ -695,11 +707,13 @@ const EventsPage = () => {
           </View>
 
           <View className="pb-8">
-            {data.map((item, index) => renderEventItem({ item, index }))}
+            {[...data]
+              .sort((a, b) => getEventOrder(a) - getEventOrder(b))
+              .map((item, index) => renderEventItem({ item, index }))}
           </View>
 
           {/* Footer */}
-          <View className="mt-8 pt-6 px-5 pb-8">
+          <View className="mt-8 pt-6 px-5 pb-28">
             <View className="bg-slate-50 rounded-2xl p-6 items-center">
               <View className="bg-blue-500/10 rounded-full p-3 mb-4">
                 <MaterialIcons name="update" size={24} color="#6366f1" />

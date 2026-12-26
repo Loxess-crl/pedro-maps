@@ -29,3 +29,7 @@ export const loginFirebase = async (
 
   return data;
 };
+
+export const logout = async () => {
+  await axiosClient.post("/auth/logout");
+};

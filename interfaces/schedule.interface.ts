@@ -3,28 +3,13 @@ export interface Schedule {
   t_start: string;
   t_end: string;
   sh_type: string;
-  sh_date: string;
-  sh_weekday: number;
+  sh_date: string | null;
+  sh_weekday: number | null;
   sh_description: string;
   route_id: number;
-  driver_id: number;
+  transport_unit_id: number;
   route: Route;
-  driver: Driver;
-}
-
-export interface Driver {
-  id: number;
-  name: string;
-  ln_pat: string;
-  ln_mat: string;
-  dni: string;
-  address: string;
-  email: string;
-  phone: string;
-  birthday: Date;
-  active: number;
-  created_at: Date;
-  updated_at: Date;
+  transport_unit: TransportUnit | null;
 }
 
 export interface Route {
@@ -32,13 +17,32 @@ export interface Route {
   name: string;
   description: string;
   points: Point[];
+  bus_stop_points?: BusStopPoint[];
   created_at: Date;
   updated_at: Date;
 }
 
 export interface Point {
+  latitude: string;
+  longitude: string;
+  id?: number;
+  route_id?: number;
+}
+
+export interface BusStopPoint {
   id: number;
+  name: string;
   latitude: string;
   longitude: string;
   route_id: number;
+}
+
+export interface TransportUnit {
+  id: number;
+  plate: string;
+  model: string;
+  status: string;
+  capacity: number;
+  created_at: string;
+  updated_at: string;
 }

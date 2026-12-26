@@ -1,5 +1,9 @@
 import { UserPayload } from "@/interfaces/user.interface";
-import { loginFirebase, login as userLogin } from "@/services/authService";
+import {
+  loginFirebase,
+  login as userLogin,
+  logout as userLogout,
+} from "@/services/authService";
 import SecureStoreService from "@/services/secureStoreService";
 import storageService from "@/services/storageService";
 import { useRouter } from "expo-router";
@@ -10,7 +14,7 @@ interface AuthContextProps {
   token: string | null;
   login: (email: string, password: string) => Promise<void>;
   loginWithFirebase: (token: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   ready: boolean;
 }
 
@@ -74,11 +78,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const logout = async () => {
-    await SecureStoreService.removeToken();
-    await storageService.removeUserData();
-    setToken(null);
-    setUser(null);
-    router.replace("/(auth)/login");
+    try {
+      await userLogout();
+    } catch {
+      // The session may already be expired: sign out on the phone anyway.
+    } finally {
+      await SecureStoreService.removeToken();
+      await storageService.removeUserData();
+      setToken(null);
+      setUser(null);
+      router.replace("/(auth)/login");
+    }
   };
 
   return (

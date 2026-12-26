@@ -6,8 +6,8 @@ export interface PaginationResponse<T> {
 export interface PaginationMeta {
   total: number;
   perPage: number;
-  current_page: number;
-  last_page: number;
+  currentPage: number;
+  lastPage: number;
   from: number;
   to: number;
 }

@@ -1,3 +1,5 @@
+export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, "");
+
 export const FIREBASE_API_KEY = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;
 export const FIREBASE_AUTH_DOMAIN =
   process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN;

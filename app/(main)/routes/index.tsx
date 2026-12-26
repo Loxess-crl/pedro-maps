@@ -171,7 +171,7 @@ const ErrorState: React.FC<{ onRefresh: () => void }> = ({ onRefresh }) => (
 );
 
 const RoutesScreen: React.FC = () => {
-  const params = useMemo(() => ({ perPage: 100, search: "Chiclayo" }), []);
+  const params = useMemo(() => ({ perPage: 100 }), []);
   const { data: routes, isLoading, error, refresh } = useRoutes(params);
   const router = useRouter();
 
@@ -183,6 +183,7 @@ const RoutesScreen: React.FC = () => {
         name: route.name,
         description: route.description,
         points: JSON.stringify(route.points),
+        stops: JSON.stringify(route.bus_stop_points ?? []),
       },
     });
   };
@@ -378,7 +379,7 @@ const RoutesScreen: React.FC = () => {
           </View>
 
           {/* Footer */}
-          <View className="mt-8 pt-6 px-5 pb-8">
+          <View className="mt-8 pt-6 px-5 pb-28">
             <View className="bg-slate-50 rounded-2xl p-6 items-center">
               <View className="bg-[#ffc300]/10 rounded-full p-3 mb-4">
                 <MaterialIcons name="update" size={24} color="#ffc300" />

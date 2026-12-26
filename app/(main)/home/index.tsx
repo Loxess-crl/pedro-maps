@@ -1,12 +1,23 @@
 import { Card } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { useAppActive } from "@/hooks/useAppActive";
+import { useMyLocation } from "@/hooks/useMyLocation";
 import { useTodaySchedule } from "@/hooks/useSchedule";
 import {
   connectToPrivateChannel,
   disconnectWS,
   LocationPayload,
+  Trip,
 } from "@/services/wsService";
 import { isWithinAnyWindow } from "@/utils/schedule";
+import {
+  formatArrival,
+  getArrivalsMessage,
+  getTripStatus,
+  SIGNAL_LOST_MS,
+} from "@/utils/trip";
+import { MaterialIcons } from "@expo/vector-icons";
+import { useFocusEffect } from "expo-router";
 import React, {
   useCallback,
   useEffect,
@@ -15,6 +26,7 @@ import React, {
   useState,
 } from "react";
 import {
+  ActivityIndicator,
   Animated,
   Dimensions,
   Image,
@@ -22,21 +34,29 @@ import {
   ScrollView,
   View,
 } from "react-native";
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
+import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
 
 const CHANNEL = "private-LocationChannel";
 const BusPng = require("@/assets/images/bus.png");
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
+// Each bus reports every 5 seconds: before this, an empty map means nothing.
+const FIRST_REPORT_MS = 8000;
+// Distance from the bottom of the screen to the bus card.
+const CARD_BOTTOM = 192;
 
 type Bus = {
   id: string | number;
   latitude: number;
   longitude: number;
-  status?: string;
-  routeId?: string | number;
-  driver?: string;
+  trip?: Trip | null;
+  receivedAt: number;
+  isLive: boolean;
   isNew?: boolean;
 };
+
+type Connection = "connecting" | "live" | "lost";
+
+const getBusName = (bus: Bus) => bus.trip?.plate ?? `Bus ${bus.id}`;
 
 const AnimatedBusMarker = ({
   bus,
@@ -89,8 +109,8 @@ const AnimatedBusMarker = ({
     <Marker
       coordinate={{ latitude: bus.latitude, longitude: bus.longitude }}
       onPress={onPress}
-      title={`Bus ${bus.id}`}
-      description={bus.status || "En ruta"}
+      title={getBusName(bus)}
+      description={getTripStatus(bus.trip, bus.isLive).label}
       anchor={{ x: 0.5, y: 0.5 }}
       zIndex={isSelected ? 40 : 1}
     >
@@ -160,7 +180,7 @@ const AnimatedBusMarker = ({
                 isSelected ? "text-blue-600" : "text-white"
               }`}
             >
-              {String(bus.id)}
+              {getBusName(bus).slice(-3).trim()}
             </Text>
           </View>
         </Animated.View>
@@ -169,7 +189,15 @@ const AnimatedBusMarker = ({
   );
 };
 
-const BusInfoCard = ({ bus, onClose }: { bus: Bus; onClose: () => void }) => {
+const BusInfoCard = ({
+  bus,
+  onClose,
+  onHeight,
+}: {
+  bus: Bus;
+  onClose: () => void;
+  onHeight: (height: number) => void;
+}) => {
   const slideAnim = useRef(new Animated.Value(300)).current;
 
   useEffect(() => {
@@ -189,35 +217,37 @@ const BusInfoCard = ({ bus, onClose }: { bus: Bus; onClose: () => void }) => {
     }).start(() => onClose());
   };
 
-  const getStatusColor = (status?: string) => {
-    switch (status?.toLowerCase()) {
-      case "active":
-        return "bg-green-100 text-green-800";
-      case "inactive":
-        return "bg-red-100 text-red-800";
-      case "maintenance":
-        return "bg-amber-100 text-amber-800";
-      default:
-        return "bg-blue-100 text-blue-800";
-    }
-  };
+  const status = getTripStatus(bus.trip, bus.isLive);
+  const arrivalsMessage = getArrivalsMessage(bus.trip, bus.isLive);
 
   return (
     <Animated.View
       style={{
         transform: [{ translateY: slideAnim }],
+        bottom: CARD_BOTTOM,
       }}
-      className="absolute bottom-48 left-4 right-4"
+      onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
+      className="absolute left-4 right-4"
     >
       <Card className="bg-white rounded-2xl p-4 shadow-xl border-0">
         <View className="flex-row justify-between items-start mb-3">
           <View className="flex-1">
-            <Text className="text-xl font-bold text-neutral-900">
-              Bus {String(bus.id)}
-            </Text>
-            <Text className="text-neutral-600 mt-1">
-              Conductor: {bus.driver || "No asignado"}
-            </Text>
+            <View className="flex-row items-center">
+              <Text className="text-xl font-bold text-neutral-900 mr-2">
+                {getBusName(bus)}
+              </Text>
+              <View className={`px-3 py-1 rounded-full ${status.color}`}>
+                <Text className="text-sm font-medium">{status.label}</Text>
+              </View>
+            </View>
+            {bus.trip?.route && (
+              <Text className="text-neutral-600 mt-1">{bus.trip.route}</Text>
+            )}
+            {bus.trip?.capacity && (
+              <Text className="text-neutral-600 mt-1">
+                Capacidad: {bus.trip.capacity} pasajeros
+              </Text>
+            )}
           </View>
           <Pressable
             onPress={handleClose}
@@ -227,22 +257,32 @@ const BusInfoCard = ({ bus, onClose }: { bus: Bus; onClose: () => void }) => {
           </Pressable>
         </View>
 
-        <View className="flex-row justify-between items-center">
-          <View className="flex-1">
-            <View
-              className={`px-3 py-1 rounded-full self-start ${getStatusColor(bus.status)}`}
-            >
-              <Text className="text-sm font-medium">
-                {bus.status || "En ruta"}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        <View className="mt-3 pt-3 border-t border-neutral-100">
-          <Text className="text-xs text-neutral-500">
-            Ubicación actualizada en tiempo real
+        <View className="pt-3 border-t border-neutral-100">
+          <Text className="text-sm font-semibold text-neutral-900 mb-1">
+            Llegada estimada
           </Text>
+          {arrivalsMessage ? (
+            <Text className="text-sm text-neutral-500">{arrivalsMessage}</Text>
+          ) : (
+            <ScrollView style={{ maxHeight: 108 }} nestedScrollEnabled>
+              {bus.trip?.arrivals?.map((arrival) => (
+                <View
+                  key={arrival.stop_id}
+                  className="flex-row justify-between items-center py-1.5"
+                >
+                  <Text
+                    className="flex-1 mr-3 text-sm text-neutral-700"
+                    numberOfLines={1}
+                  >
+                    {arrival.name}
+                  </Text>
+                  <Text className="text-sm font-semibold text-neutral-900">
+                    {formatArrival(arrival.eta_s)}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
+          )}
         </View>
       </Card>
     </Animated.View>
@@ -293,14 +333,14 @@ const BusChip = ({
             isSelected ? "text-white" : "text-neutral-900"
           }`}
         >
-          Bus {String(bus.id)}
+          {getBusName(bus)}
         </Text>
         <Text
           className={`text-xs mt-1 ${
             isSelected ? "text-blue-100" : "text-neutral-600"
           }`}
         >
-          {bus.status || "En ruta"}
+          {getTripStatus(bus.trip, bus.isLive).label}
         </Text>
       </Pressable>
     </Animated.View>
@@ -312,22 +352,25 @@ export default function HomeScreen() {
   const [selectedBusId, setSelectedBusId] = useState<string | number | null>(
     null
   );
-  const [wsConnected, setWsConnected] = useState(false);
+  const [connection, setConnection] = useState<Connection>("connecting");
+  const [cardHeight, setCardHeight] = useState(0);
   const [hasInitialCameraSet, setHasInitialCameraSet] = useState(false);
 
   const mapRef = useRef<MapView>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
+  const isAppActive = useAppActive();
+  const { isAllowed: canShowUser, isLocating, locate } = useMyLocation();
   const {
-    schedules,
+    data: schedules,
     isLoading: schedulesLoading,
     error: schedulesError,
+    reload: reloadSchedules,
   } = useTodaySchedule();
 
-  const serviceActive = useMemo(
-    () => isWithinAnyWindow(schedules),
-    [schedules]
-  );
+  const isLive = connection === "live";
+  const [isSearching, setIsSearching] = useState(true);
+  const serviceActive = isWithinAnyWindow(schedules);
 
   useEffect(() => {
     Animated.timing(fadeAnim, {
@@ -338,55 +381,100 @@ export default function HomeScreen() {
   }, [fadeAnim]);
 
   useEffect(() => {
-    let mounted = true;
+    if (!isLive) {
+      setIsSearching(true);
+      return;
+    }
+    const timeout = setTimeout(() => setIsSearching(false), FIRST_REPORT_MS);
+    return () => clearTimeout(timeout);
+  }, [isLive]);
 
-    const connectWebSocket = async () => {
-      try {
-        await connectToPrivateChannel(CHANNEL, (payload: LocationPayload) => {
-          const { location, additional, user: u } = payload;
-          const id = additional?.bus_id ?? u?.id;
-          if (!id || !location?.latitude || !location?.longitude) return;
+  useFocusEffect(
+    useCallback(() => {
+      // Android freezes the connection while the phone is locked.
+      if (!isAppActive) return;
+      let mounted = true;
+      let state: Connection = "connecting";
+      const update = (next: Connection) => {
+        if (!mounted) return;
+        if (next === "live" && state === "lost") void reloadSchedules();
+        state = next;
+        setConnection(next);
+      };
 
-          setBuses((prev) => {
-            const isNewBus = !prev[id];
-            return {
-              ...prev,
-              [id]: {
-                id,
-                latitude: location.latitude,
-                longitude: location.longitude,
-                status: additional?.status,
-                routeId: additional?.route_id,
-                driver: u?.name,
-                isNew: isNewBus,
-              },
-            };
-          });
+      const connectWebSocket = async () => {
+        try {
+          await connectToPrivateChannel(
+            CHANNEL,
+            (payload: LocationPayload) => {
+              const { location } = payload;
+              const id = payload.transport_unit_id;
+              if (
+                id == null ||
+                location?.latitude == null ||
+                location?.longitude == null
+              )
+                return;
 
-          if (mounted) {
-            setTimeout(() => {
-              setBuses((prevBuses) => ({
-                ...prevBuses,
-                [id]: { ...prevBuses[id], isNew: false },
-              }));
-            }, 1000);
-          }
+              setBuses((prev) => {
+                const isNewBus = !prev[id];
+                return {
+                  ...prev,
+                  [id]: {
+                    id,
+                    latitude: location.latitude,
+                    longitude: location.longitude,
+                    trip: payload.trip,
+                    receivedAt: Date.now(),
+                    isLive: true,
+                    isNew: isNewBus,
+                  },
+                };
+              });
+
+              if (mounted) {
+                setTimeout(() => {
+                  setBuses((prevBuses) => ({
+                    ...prevBuses,
+                    [id]: { ...prevBuses[id], isNew: false },
+                  }));
+                }, 1000);
+              }
+            },
+            (connected) => {
+              if (connected) update("live");
+              else if (state === "live") update("lost");
+            }
+          );
+        } catch (error) {
+          console.log("Error conectando WebSocket:", error);
+          update("lost");
+        }
+      };
+
+      void connectWebSocket();
+
+      const markLostBuses = () =>
+        setBuses((prev) => {
+          const lost = Object.values(prev).filter(
+            (bus) => bus.isLive && Date.now() - bus.receivedAt > SIGNAL_LOST_MS
+          );
+          if (lost.length === 0) return prev;
+          const next = { ...prev };
+          lost.forEach((bus) => (next[bus.id] = { ...bus, isLive: false }));
+          return next;
         });
+      markLostBuses();
+      const signalTimer = setInterval(markLostBuses, 5000);
 
-        if (mounted) setWsConnected(true);
-      } catch (error) {
-        console.log("Error conectando WebSocket:", error);
-      }
-    };
-
-    connectWebSocket();
-
-    return () => {
-      mounted = false;
-      disconnectWS();
-      setWsConnected(false);
-    };
-  }, []);
+      return () => {
+        mounted = false;
+        clearInterval(signalTimer);
+        disconnectWS();
+        setConnection("connecting");
+      };
+    }, [isAppActive, reloadSchedules])
+  );
 
   useEffect(() => {
     if (!hasInitialCameraSet && !selectedBusId) {
@@ -411,7 +499,7 @@ export default function HomeScreen() {
   }, [buses, hasInitialCameraSet, selectedBusId]);
 
   const busList = useMemo(() => Object.values(buses), [buses]);
-  const totalBuses = busList.length;
+  const totalBuses = busList.filter((bus) => bus.isLive).length;
   const selectedBus = selectedBusId ? buses[selectedBusId] : null;
 
   useEffect(() => {
@@ -463,17 +551,21 @@ export default function HomeScreen() {
     setSelectedBusId(null);
   }, []);
 
-  // Ruta simulada
-  const simulatedRoute = useMemo(() => {
-    if (!selectedBus) return [];
-    const { latitude, longitude } = selectedBus;
-    return [
-      { latitude, longitude },
-      { latitude: latitude + 0.002, longitude: longitude + 0.002 },
-      { latitude: latitude + 0.004, longitude: longitude + 0.001 },
-      { latitude: latitude + 0.006, longitude: longitude - 0.001 },
-    ];
-  }, [selectedBus]);
+  const handleLocateMe = useCallback(async () => {
+    const position = await locate();
+    if (!position) return;
+
+    // Otherwise the next bus position would take the camera away.
+    setSelectedBusId(null);
+    setHasInitialCameraSet(true);
+
+    setTimeout(() => {
+      mapRef.current?.animateCamera(
+        { center: position, zoom: 16 },
+        { duration: 800 }
+      );
+    }, 100);
+  }, [locate]);
 
   return (
     <Animated.View
@@ -490,14 +582,14 @@ export default function HomeScreen() {
           latitudeDelta: 0.05,
           longitudeDelta: 0.05,
         }}
-        showsUserLocation={false}
+        showsUserLocation={canShowUser}
         showsMyLocationButton={false}
         showsCompass={false}
         toolbarEnabled={false}
         mapPadding={{
           top: 100,
           right: 20,
-          bottom: selectedBus ? 200 : 120,
+          bottom: selectedBus ? CARD_BOTTOM + cardHeight : 120,
           left: 20,
         }}
       >
@@ -509,33 +601,64 @@ export default function HomeScreen() {
             onPress={() => handleSelectBus(bus.id)}
           />
         ))}
-
-        {/* Ruta simulada */}
-        {selectedBus && simulatedRoute.length > 1 && (
-          <Polyline
-            coordinates={simulatedRoute}
-            strokeWidth={4}
-            strokeColor="#3b82f6"
-            lineDashPattern={[10, 5]}
-          />
-        )}
       </MapView>
 
       <View className="absolute top-12 left-4 right-4">
         <Card className="bg-white/95 backdrop-blur rounded-2xl px-4 py-3 shadow-lg border-0">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center">
-              <View className="w-3 h-3 bg-green-500 rounded-full mr-2" />
+              <View
+                className={`w-3 h-3 rounded-full mr-2 ${
+                  isLive
+                    ? "bg-green-500"
+                    : connection === "lost"
+                      ? "bg-red-500"
+                      : "bg-amber-500"
+                }`}
+              />
               <Text className="text-base font-bold text-neutral-900">
-                {totalBuses} buses activos
+                {connection === "lost"
+                  ? "Sin conexión. Reintentando…"
+                  : connection === "connecting"
+                    ? "Conectando…"
+                    : isSearching && busList.length === 0
+                      ? "Buscando buses…"
+                      : totalBuses === 1
+                        ? "1 bus activo"
+                        : `${totalBuses} buses activos`}
               </Text>
             </View>
-            {wsConnected && (
+            {isLive && (
               <View className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
             )}
           </View>
         </Card>
       </View>
+
+      <Pressable
+        onPress={handleLocateMe}
+        disabled={isLocating}
+        accessibilityRole="button"
+        accessibilityLabel="Ver mi ubicación"
+        className="absolute top-32 right-4 w-12 h-12 rounded-full bg-white items-center justify-center"
+        style={{
+          shadowColor: "#000",
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: 0.15,
+          shadowRadius: 4,
+          elevation: 4,
+        }}
+      >
+        {isLocating ? (
+          <ActivityIndicator size="small" color="#2563eb" />
+        ) : (
+          <MaterialIcons
+            name={canShowUser ? "my-location" : "location-disabled"}
+            size={24}
+            color={canShowUser ? "#2563eb" : "#737373"}
+          />
+        )}
+      </Pressable>
 
       <ScrollView
         horizontal
@@ -556,7 +679,7 @@ export default function HomeScreen() {
           />
         ))}
 
-        {busList.length === 0 && !schedulesLoading && (
+        {isLive && !isSearching && busList.length === 0 && !schedulesLoading && (
           <Card className="bg-white/95 rounded-2xl px-4 py-3 shadow-md">
             <Text className="text-neutral-600 font-medium">
               No hay buses disponibles
@@ -566,20 +689,29 @@ export default function HomeScreen() {
       </ScrollView>
 
       {selectedBus && (
-        <BusInfoCard bus={selectedBus} onClose={handleCloseBusInfo} />
+        <BusInfoCard
+          bus={selectedBus}
+          onClose={handleCloseBusInfo}
+          onHeight={setCardHeight}
+        />
       )}
 
-      {!serviceActive && !schedulesLoading && totalBuses === 0 && (
-        <View className="absolute bottom-44 left-4 right-4">
-          <Card className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
-            <Text className="text-amber-800 font-medium text-center">
-              ⏰ Servicio fuera de horario
-            </Text>
-          </Card>
-        </View>
-      )}
+      {isLive &&
+        !isSearching &&
+        !serviceActive &&
+        !schedulesLoading &&
+        !schedulesError &&
+        busList.length === 0 && (
+          <View className="absolute bottom-44 left-4 right-4">
+            <Card className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
+              <Text className="text-amber-800 font-medium text-center">
+                ⏰ Servicio fuera de horario
+              </Text>
+            </Card>
+          </View>
+        )}
 
-      {schedulesError && (
+      {isLive && schedulesError && (
         <View className="absolute bottom-44 left-4 right-4">
           <Card className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
             <Text className="text-red-800 font-medium text-center">

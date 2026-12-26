@@ -6,8 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
 import { useAuth } from "@/hooks/use-auth";
 import { User } from "@/interfaces/user.interface";
-import { cn } from "@/lib/utils";
-import { getMe } from "@/services/userService";
+import { getApiErrorMessage } from "@/services/axiosClient";
+import { getMe, UpdateMePayload, updateMe } from "@/services/userService";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useState } from "react";
@@ -21,6 +21,14 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: "Administrador",
+  secretary: "Secretaría",
+  student: "Estudiante",
+  client: "Cliente",
+  device: "Dispositivo",
+};
 
 const ProfilePage = () => {
   const { logout } = useAuth();
@@ -36,9 +44,7 @@ const ProfilePage = () => {
       setError(null);
       const res = await getMe();
       setUser(res.data);
-      console.log("User data:", res.data);
-    } catch (error) {
-      console.error("Error fetching user data:", error);
+    } catch {
       setError("Error al cargar los datos del perfil");
     } finally {
       setIsLoading(false);
@@ -49,27 +55,38 @@ const ProfilePage = () => {
     fetchUser();
   }, []);
 
-  // Fictional function for profile update - you can implement this later
   const handleUpdateProfile = async (updatedData: Partial<User>) => {
     try {
-      // TODO: Implement actual update API call
-      console.log("Actualizando perfil con:", updatedData);
-
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-
-      // Update local state (in real implementation, you'd refetch or update from API response)
-      if (user) {
-        setUser({ ...user, ...updatedData });
+      if (
+        !updatedData.name?.trim() ||
+        !updatedData.ln_pat?.trim() ||
+        !updatedData.ln_mat?.trim() ||
+        !updatedData.email?.trim()
+      ) {
+        Alert.alert("Datos incompletos", "Completa los campos obligatorios.");
+        return;
       }
+
+      const payload: UpdateMePayload = {
+        name: updatedData.name.trim(),
+        ln_pat: updatedData.ln_pat.trim(),
+        ln_mat: updatedData.ln_mat.trim(),
+        email: updatedData.email.trim(),
+        phone: updatedData.phone?.trim() || null,
+      };
+
+      await updateMe(payload);
+      await fetchUser();
 
       setIsEditModalVisible(false);
       Alert.alert("Éxito", "Perfil actualizado correctamente");
     } catch (error) {
-      console.error("Error updating profile:", error);
       Alert.alert(
         "Error",
-        "No se pudo actualizar el perfil. Inténtalo de nuevo."
+        getApiErrorMessage(
+          error,
+          "No se pudo actualizar el perfil. Inténtalo de nuevo."
+        )
       );
     }
   };
@@ -81,9 +98,7 @@ const ProfilePage = () => {
         text: "Cerrar Sesión",
         style: "destructive",
         onPress: () => {
-          // TODO: Implement logout logic
           logout();
-          console.log("Cerrando sesión...");
         },
       },
     ]);
@@ -104,19 +119,6 @@ const ProfilePage = () => {
 
   const getUserInitials = (user: User) => {
     return `${user.name?.charAt(0)}${user.ln_pat?.charAt(0)}`.toUpperCase();
-  };
-
-  const getRoleBadgeColor = (roleName: string) => {
-    switch (roleName.toLowerCase()) {
-      case "admin":
-        return "bg-red-500";
-      case "driver":
-        return "bg-blue-500";
-      case "user":
-        return "bg-green-500";
-      default:
-        return "bg-gray-500";
-    }
   };
 
   const renderLoadingState = () => (
@@ -223,6 +225,7 @@ const ProfilePage = () => {
   const renderEditModal = () => (
     <Modal
       visible={isEditModalVisible}
+      onRequestClose={() => setIsEditModalVisible(false)}
       animationType="slide"
       presentationStyle="pageSheet"
     >
@@ -287,7 +290,7 @@ const ProfilePage = () => {
             <View>
               <Label className="text-gray-700 font-medium mb-2">Teléfono</Label>
               <Input
-                value={editFormData.phone}
+                value={editFormData.phone ?? ""}
                 onChangeText={(text) =>
                   setEditFormData((prev) => ({ ...prev, phone: text }))
                 }
@@ -301,12 +304,7 @@ const ProfilePage = () => {
               <Label className="text-gray-700 font-medium mb-2">Email</Label>
               <Input
                 value={editFormData.email}
-                onChangeText={(text) =>
-                  setEditFormData((prev) => ({ ...prev, email: text }))
-                }
-                placeholder="Ingresa tu email"
-                keyboardType="email-address"
-                autoCapitalize="none"
+                editable={false}
                 className="border border-gray-300 rounded-lg px-3 py-2"
               />
             </View>
@@ -389,13 +387,10 @@ const ProfilePage = () => {
               {user.roles.map((role) => (
                 <Badge
                   key={role.id}
-                  className={cn(
-                    "px-3 py-1 rounded-full",
-                    getRoleBadgeColor(role.name)
-                  )}
+                  className="px-3 py-1 rounded-full bg-gray-500"
                 >
                   <Text className="text-white text-xs font-semibold">
-                    {role.name.toUpperCase()}
+                    {(ROLE_LABELS[role.name] ?? role.name).toUpperCase()}
                   </Text>
                 </Badge>
               ))}
@@ -508,71 +503,6 @@ const ProfilePage = () => {
                       </Text>
                     </View>
                   )}
-                </View>
-              </CardContent>
-            </Card>
-
-            {/* Roles and Permissions */}
-            <Card className="border-0 shadow-sm rounded-2xl">
-              <CardHeader className="pb-3">
-                <View className="flex-row items-center">
-                  <View className="bg-purple-100 rounded-full p-2 mr-3">
-                    <MaterialIcons name="security" size={20} color="#8b5cf6" />
-                  </View>
-                  <Text className="text-lg font-semibold text-gray-900">
-                    Roles y Permisos
-                  </Text>
-                </View>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <View className="space-y-4">
-                  {user.roles.map((role) => (
-                    <View
-                      key={role.id}
-                      className="border border-gray-200 rounded-lg p-3"
-                    >
-                      <View className="flex-row items-center justify-between mb-2">
-                        <Text className="text-gray-900 font-semibold">
-                          {role.name}
-                        </Text>
-                        <Badge
-                          className={cn(
-                            "px-2 py-1 rounded",
-                            getRoleBadgeColor(role.name)
-                          )}
-                        >
-                          <Text className="text-white text-xs">
-                            {role.permissions.length} permisos
-                          </Text>
-                        </Badge>
-                      </View>
-
-                      {role.permissions.length > 0 && (
-                        <View className="flex-row flex-wrap gap-1">
-                          {role.permissions
-                            .slice(0, 3)
-                            .map((permission, index) => (
-                              <Badge
-                                key={index}
-                                variant="outline"
-                                className="px-2 py-1"
-                              >
-                                <Text className="text-xs text-gray-600">
-                                  {permission}
-                                </Text>
-                              </Badge>
-                            ))}
-                          {role.permissions.length > 3 && (
-                            <Badge variant="outline" className="px-2 py-1">
-                              <Text className="text-xs text-gray-600">
-                                +{role.permissions.length - 3} más
-                              </Text>
-                            </Badge>
-                          )}
-                        </View>
-                      )}
-                    </View>
-                  ))}
                 </View>
               </CardContent>
             </Card>
