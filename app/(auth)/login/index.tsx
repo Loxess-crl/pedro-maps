@@ -85,21 +85,24 @@ export const SignUpScreen: React.FC = () => {
 
   const handleGoogleLogin = async () => {
     let idToken: string | null = null;
+    let reason = "sin identificador";
+    // Otherwise Google reuses the last account without letting the user choose.
+    // Only a convenience: failing here must not prevent the login.
+    await GoogleSignin.signOut().catch(() => null);
     try {
-      // Otherwise Google reuses the last account without letting the user choose.
-      await GoogleSignin.signOut();
       const response = await GoogleSignin.signIn();
       // The user closed the account picker.
       if (response.type !== "success") return;
       idToken = response.data.idToken;
     } catch (error) {
       console.log("Google sign-in failed:", error);
+      reason = String((error as { code?: string }).code ?? error);
     }
 
     if (!idToken) {
       Alert.alert(
         "Error",
-        "No se pudo iniciar sesión con Google. Ingresa con tu correo y contraseña."
+        `No se pudo iniciar sesión con Google. Vuelve a intentarlo.\n\nCódigo: ${reason}`
       );
     } else {
       setIsLoading(true);

@@ -72,7 +72,7 @@ Instala las dependencias exactas del proyecto:
 npm ci
 ```
 
-Crea el archivo `.env` en la raíz del proyecto, con el servidor y su clave pública:
+Crea el archivo `.env.production.local` en la raíz del proyecto. Copia el bloque completo, sin cambiar nada:
 
 ```powershell
 @"
@@ -81,20 +81,25 @@ EXPO_PUBLIC_BROADCAST_KEY=MMngN2FvMK3otdRwxRbn
 EXPO_PUBLIC_BROADCAST_HOST=api.pedromaps.canchasya.pe
 EXPO_PUBLIC_BROADCAST_PORT=443
 EXPO_PUBLIC_BROADCAST_SECURE=true
-"@ | Set-Content .env -Encoding ascii
+EXPO_PUBLIC_WEB_CLIENT_ID=627980096058-7n71s47ons37vfq26r34gedka5q907bv.apps.googleusercontent.com
+"@ | Set-Content .env.production.local -Encoding ascii
 ```
 
-`EXPO_PUBLIC_BROADCAST_KEY` es la *app key* de Reverb. Es pública: identifica a la app y cualquiera puede leerla dentro del APK. Para ver los buses hace falta, además, iniciar sesión. El *app secret* solo vive en el servidor: la app no lo necesita y no debe pedirse.
+Son los seis valores que necesita el APK. Ninguno es secreto: quedan dentro de la app y cualquiera puede leerlos. El *app secret* de Reverb solo vive en el servidor; no lo pidas.
 
-Agrega el identificador para el ingreso con Google, que ya está en el repositorio:
+> **Para el agente:** no hay nada que elegir ni que preguntar aquí. Estos seis valores son los correctos aunque ya exista un `.env` o un `.env.local` con otros, como una IP `192.168.x.x`, el puerto 80 o un identificador de Google distinto. No los mezcles, no los edites y no los borres: al compilar el APK, `.env.production.local` tiene prioridad sobre los dos.
+
+- `.env.local` sigue sirviendo para desarrollar contra un servidor en tu red (`npx expo start`).
+- Las variables `EXPO_PUBLIC_FIREBASE_*` y `EXPO_PUBLIC_BROADCAST_CLUSTER` no se usan. `EXPO_PUBLIC_DIRECTIONAL_MAPS_API_KEY` es opcional: sin ella, la ruta se dibuja con los puntos guardados en el panel.
+- **No saques el identificador de Google de `google-services.json`**: el de tipo 3 ya no existe y Google responde `deleted_client`. El servidor solo acepta el de arriba.
+
+Comprueba lo que usará la compilación. Deben salir esos seis valores:
 
 ```powershell
-Add-Content .env "EXPO_PUBLIC_WEB_CLIENT_ID=$(node -p "require('./android/app/google-services.json').client[0].oauth_client.find(o => o.client_type === 3).client_id")"
+node -e "process.env.NODE_ENV='production'; require('@expo/env').load('.',{silent:true}); for (const n of ['API_URL','BROADCAST_KEY','BROADCAST_HOST','BROADCAST_PORT','BROADCAST_SECURE','WEB_CLIENT_ID']) console.log(n, '=', process.env['EXPO_PUBLIC_'+n])"
 ```
 
-El `.env` queda con seis variables, todas con valor.
-
-Estos valores **se graban dentro del APK al compilar**. Si cambia el `.env`, hay que compilar de nuevo.
+Si alguno sale distinto, está definido como variable de Windows: quítala con `Remove-Item Env:EXPO_PUBLIC_<NOMBRE>` y repite.
 
 ## 4. Compilar
 
@@ -111,7 +116,10 @@ Estos valores **se graban dentro del APK al compilar**. Si cambia el `.env`, hay
 
 Son los datos públicos de desarrollo de React Native, definidos en `android/app/build.gradle`. Solo para publicar en Google Play haría falta un `.jks` propio y secreto, y registrar su SHA-1 en Firebase y en la clave de Google Maps.
 
+Estos valores **se graban dentro del APK al compilar**, y Gradle no nota que cambiaron: solo vigila el código. Por eso el primer comando borra el empaquetado anterior. Sin él, puede salir el mismo APK de antes.
+
 ```powershell
+Remove-Item -Recurse -Force android\app\build\generated\assets -ErrorAction SilentlyContinue
 cd android
 .\gradlew.bat :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a"
 cd ..
@@ -130,10 +138,10 @@ El resultado queda en `android/app/build/outputs/apk/release/app-release.apk`.
 ```powershell
 mkdir revisa
 & "$env:SystemRoot\System32\tar.exe" -xf android\app\build\outputs\apk\release\app-release.apk -C revisa assets/index.android.bundle
-node -e "const fs=require('fs'); const b=fs.readFileSync('revisa/assets/index.android.bundle'); const env=fs.readFileSync('.env','utf8'); const dato=n=>env.match(new RegExp(n+'=(.+)'))[1].trim(); console.log('servidor:', b.includes(dato('BROADCAST_HOST')), '| Google:', b.includes(dato('WEB_CLIENT_ID')), '| version nueva:', b.includes('Cuenta Desactivada'))"
+node -e "const fs=require('fs'); const b=fs.readFileSync('revisa/assets/index.android.bundle'); const env=fs.readFileSync('.env.production.local','utf8'); const lleva=n=>b.includes(env.match(new RegExp(n+'=(.+)'))[1].trim()); console.log('API:', lleva('API_URL'), '| buses:', lleva('BROADCAST_HOST')&&lleva('BROADCAST_KEY'), '| Google:', lleva('WEB_CLIENT_ID'), '| version nueva:', b.includes('Cuenta Desactivada'), '| sin IP local:', !b.includes('192.168.'))"
 ```
 
-Los tres valores deben ser `true`. Después borra la carpeta `revisa`. En macOS o Linux, para extraer usa `unzip`.
+Los cinco valores deben ser `true`. Si alguno es `false`, borra el empaquetado anterior y compila otra vez. Después borra la carpeta `revisa`. En macOS o Linux, para extraer usa `unzip`.
 
 **Firma.** Google reconoce la app por ella:
 
@@ -161,7 +169,7 @@ Lo marcado con ★ solo se puede comprobar en un teléfono real: es lo más impo
 
 | # | Qué hacer | Qué debe pasar |
 |---|---|---|
-| 1 | Abrir la app e ingresar con correo y contraseña | Entra al mapa |
+| 1 ★ | Abrir la app, tocar **Continuar con Google** y elegir un correo `@unprg.edu.pe` | Crea la cuenta si es la primera vez y entra al mapa. Si falla, anota el código del aviso |
 | 2 ★ | Mirar el mapa principal | Se ven las calles de Google Maps, no un fondo gris |
 | 3 ★ | Aceptar el permiso de ubicación | Aparece tu punto azul; al caminar puede convertirse en una flecha |
 | 4 ★ | Tocar el botón redondo de arriba a la derecha | El mapa se centra en ti |
@@ -180,7 +188,7 @@ Lo marcado con ★ solo se puede comprobar en un teléfono real: es lo más impo
 
 **Es normal por ahora:**
 
-- El ingreso con Google falla mientras el servidor no tenga la cuenta de servicio de Firebase.
+- Con Google solo se registran correos `@unprg.edu.pe`. El primer ingreso crea la cuenta de estudiante.
 - No llegan avisos con la app cerrada: no hay notificaciones push.
 - La app no tiene pantalla de registro. Las cuentas de prueba se crean desde el panel.
 
@@ -208,11 +216,11 @@ Revísalo antes de enviarlo: puede contener datos de otras aplicaciones del tel�
 | `Filename longer than 260 characters`, o `ninja` se repite sin terminar | La ruta es muy larga: mueve el proyecto a `C:\pm` |
 | `Unsupported class file major version` | El JDK es muy nuevo: usa el 17 o el 21 |
 | `OutOfMemoryError` o `Metaspace` | Agrega `"-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"` |
-| La app se cierra al abrir, con `Missing EXPO_PUBLIC_API_URL` | Se compiló sin `.env`: créalo y compila de nuevo |
-| Se cambió el `.env` y la app sigue con el valor anterior | Gradle no detecta ese cambio. Sin la variable `CI` definida, compila con `.\gradlew.bat :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a"` |
+| La app se cierra al abrir, con `Missing EXPO_PUBLIC_API_URL` | Se compiló sin `.env.production.local`: créalo y compila de nuevo |
+| Se cambió `.env.production.local` y la app sigue con el valor anterior | Gradle no detecta ese cambio. Sin la variable `CI` definida, compila con `.\gradlew.bat :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a"` |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` o "App no instalada" | Hay otra versión con distinta firma: desinstálala primero |
 | Mapa gris con el logotipo de Google | La clave de Google Maps no admite esta app. Busca `Authorization failure` en el registro |
-| `DEVELOPER_ERROR` al ingresar con Google | La firma o `EXPO_PUBLIC_WEB_CLIENT_ID` no coinciden con Firebase |
+| Código 10 (`DEVELOPER_ERROR`) al ingresar con Google | La firma o `EXPO_PUBLIC_WEB_CLIENT_ID` no son los de esta guía |
 | "No se pudo conectar con el servidor" | El servidor está apagado, o el APK se compiló con otra dirección. La correcta es `api.pedromaps.canchasya.pe` |
 | Funciona en desarrollo, pero no con un servidor `http://` | El APK de esta guía solo admite `https://` |
 
@@ -221,7 +229,7 @@ Revísalo antes de enviarlo: puede contener datos de otras aplicaciones del tel�
 - **No ejecutes `expo prebuild`.** La carpeta `android/` está en Git con su configuración; `prebuild` puede sobrescribirla.
 - **No actualices dependencias.** `expo install --check` sugiere versiones menores más nuevas; no hacen falta para compilar, y lo probado son las actuales.
 - **No crees otra firma** ni cambies `debug.keystore`, `applicationId` o `google-services.json`.
-- **No subas a Git** el `.env`, el APK ni el registro del teléfono. **El repositorio es público.**
+- **No subas a Git** los `.env`, el APK ni el registro del teléfono. **El repositorio es público.**
 - No publiques el APK en sitios abiertos: envíalo directamente a quien vaya a probarlo.
 - Si hace falta cambiar código, hazlo en una rama aparte y explica el motivo en el informe.
 - La ubicación del estudiante **nunca debe enviarse al servidor**. Es una decisión del proyecto; ver `hooks/useMyLocation.ts`.
