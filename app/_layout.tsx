@@ -5,12 +5,9 @@ import { AuthProvider } from "@/context/authContext";
 import { setAndroidNavigationBar } from "@/lib/android-navigation-bar";
 import { NAV_THEME } from "@/lib/constants";
 import { useColorScheme } from "@/lib/useColorScheme";
-import {
-  DarkTheme,
-  DefaultTheme,
-  Theme,
-  ThemeProvider,
-} from "@react-navigation/native";
+import { transitFonts } from "@/lib/fonts";
+import { useFonts } from "expo-font";
+import { DarkTheme, DefaultTheme, Theme, ThemeProvider } from "@react-navigation/native";
 import { PortalHost } from "@rn-primitives/portal";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -33,25 +30,20 @@ export {
 } from "expo-router";
 
 export default function RootLayout() {
-  const hasMounted = React.useRef(false);
+  const [fontsReady, fontError] = useFonts(transitFonts);
   const { colorScheme, isDarkColorScheme } = useColorScheme();
   const [isColorSchemeLoaded, setIsColorSchemeLoaded] = React.useState(false);
 
   useIsomorphicLayoutEffect(() => {
-    if (hasMounted.current) {
-      return;
-    }
-
     if (Platform.OS === "web") {
       // Adds the background color to the html element to prevent white background on overscroll.
       document.documentElement.classList.add("bg-background");
     }
-    setAndroidNavigationBar(colorScheme);
+    void setAndroidNavigationBar(colorScheme);
     setIsColorSchemeLoaded(true);
-    hasMounted.current = true;
-  }, []);
+  }, [colorScheme]);
 
-  if (!isColorSchemeLoaded) {
+  if (!isColorSchemeLoaded || (!fontsReady && !fontError)) {
     return null;
   }
 
@@ -74,6 +66,4 @@ export default function RootLayout() {
 }
 
 const useIsomorphicLayoutEffect =
-  Platform.OS === "web" && typeof window === "undefined"
-    ? React.useEffect
-    : React.useLayoutEffect;
+  Platform.OS === "web" && typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;

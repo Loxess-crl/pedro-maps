@@ -1,4 +1,4 @@
-import { Trip, TripStatus } from "@/services/wsService";
+import type { Trip, TripStatus } from "@/services/wsService";
 
 // The bus reports every 5 seconds; after this long it is no longer live.
 export const SIGNAL_LOST_MS = 30_000;
@@ -10,19 +10,12 @@ const STATUS_LABELS: Record<TripStatus, string> = {
   off_schedule: "Fuera de horario",
 };
 
-const STATUS_COLORS: Record<TripStatus, string> = {
-  on_route: "bg-green-100 text-green-800",
-  stopped: "bg-amber-100 text-amber-800",
-  off_route: "bg-red-100 text-red-800",
-  off_schedule: "bg-neutral-100 text-neutral-700",
-};
-
 export function getTripStatus(trip: Trip | null | undefined, isLive: boolean) {
-  if (!isLive) {
-    return { label: "Sin señal", color: "bg-red-100 text-red-800" };
-  }
-  const status = trip?.status ?? "on_route";
-  return { label: STATUS_LABELS[status], color: STATUS_COLORS[status] };
+  if (!isLive) return { label: "Sin señal", tone: "warning" } as const;
+  if (!trip) return { label: "En línea", tone: "positive" } as const;
+  const tone =
+    trip.status === "on_route" ? "positive" : trip.status === "off_schedule" ? "muted" : "warning";
+  return { label: STATUS_LABELS[trip.status], tone } as const;
 }
 
 export function formatArrival(seconds: number) {
@@ -36,10 +29,7 @@ export function formatArrival(seconds: number) {
 }
 
 /** Explains why there is no list of arrivals, or null when there is one. */
-export function getArrivalsMessage(
-  trip: Trip | null | undefined,
-  isLive: boolean
-) {
+export function getArrivalsMessage(trip: Trip | null | undefined, isLive: boolean) {
   if (!isLive) return "Sin datos recientes del bus.";
   if (trip?.status === "off_schedule") return "No tiene un horario en curso.";
   if (trip?.status === "off_route") return "El bus está fuera de su ruta.";

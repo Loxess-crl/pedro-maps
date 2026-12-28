@@ -1,13 +1,11 @@
-import React from "react";
-import { Image, View } from "react-native";
+import { View } from "react-native";
+import { Brand } from "./TransitUI";
+import { ink } from "./map/theme";
 
 export default function SplashScreen() {
   return (
-    <View className="flex-1 justify-center items-center w-screen h-screen bg-background">
-      <Image
-        source={require("@/assets/images/splash-icon.png")}
-        className="w-48 h-48"
-      />
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: ink }}>
+      <Brand inverse />
     </View>
   );
 }

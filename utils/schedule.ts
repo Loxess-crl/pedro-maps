@@ -1,18 +1,32 @@
-import { Schedule } from "@/interfaces/schedule.interface";
+import type { Schedule } from "@/interfaces/schedule.interface";
+import type { Trip } from "@/services/wsService";
 
-export function isWithinAnyWindow(
-  schedules: Schedule[] | undefined | null,
-  now = new Date()
+function inWindow(schedule: Schedule, now: Date) {
+  const time = now.toTimeString().slice(0, 8);
+  const start = schedule.t_start?.slice(0, 8) || "08:00";
+  const end = schedule.t_end?.slice(0, 8) || "20:00";
+  return start <= time && time <= (end.length === 5 ? end + ":59" : end);
+}
+
+export function isWithinAnyWindow(schedules?: Schedule[] | null, now = new Date()) {
+  return schedules?.some((s) => inWindow(s, now)) ?? false;
+}
+
+export function assignedRoute(
+  schedules: Schedule[] | null,
+  bus: { id: string | number; trip?: Trip | null; receivedAt: number }
 ) {
-  if (!schedules || schedules.length === 0) return false;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const hh = pad(now.getHours());
-  const mm = pad(now.getMinutes());
-  const cur = `${hh}:${mm}`;
-
-  return schedules.some((s) => {
-    const start = s.t_start ?? "08:00";
-    const end = s.t_end ?? "20:00";
-    return start <= cur && cur <= end;
-  });
+  if (bus.trip?.status === "off_schedule") return null;
+  const name = bus.trip?.route?.trim();
+  const matches =
+    schedules?.filter(
+      (s) =>
+        String(s.transport_unit_id) === String(bus.id) &&
+        inWindow(s, new Date(bus.receivedAt)) &&
+        (!name || s.route?.name?.trim() === name)
+    ) ?? [];
+  const schedule =
+    matches.length && matches.every((s) => s.route_id === matches[0].route_id) ? matches[0] : null;
+  const routeName = name || schedule?.route?.name;
+  return routeName ? { id: schedule?.route_id, name: routeName } : null;
 }

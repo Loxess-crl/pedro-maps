@@ -1,725 +1,440 @@
-import { Card } from "@/components/ui/card";
-import { Text } from "@/components/ui/text";
-import { useAppActive } from "@/hooks/useAppActive";
+import { BusDetails } from "@/components/map/BusDetails";
+import { BusMarker } from "@/components/map/BusMarker";
+import { RouteLayer } from "@/components/map/RouteLayer";
+import { font, ink, lime, initialRegion, shadow, useMapTheme } from "@/components/map/theme";
+import { useBusRoute } from "@/hooks/useBusRoute";
+import { Bus, busName, useLiveBuses } from "@/hooks/useLiveBuses";
 import { useMyLocation } from "@/hooks/useMyLocation";
-import { useTodaySchedule } from "@/hooks/useSchedule";
-import {
-  connectToPrivateChannel,
-  disconnectWS,
-  LocationPayload,
-  Trip,
-} from "@/services/wsService";
-import { isWithinAnyWindow } from "@/utils/schedule";
-import {
-  formatArrival,
-  getArrivalsMessage,
-  getTripStatus,
-  SIGNAL_LOST_MS,
-} from "@/utils/trip";
-import { MaterialIcons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Coordinate, getJourney } from "@/utils/route";
+import { assignedRoute } from "@/utils/schedule";
+import { getTripStatus } from "@/utils/trip";
+import { Brand, ui } from "@/components/TransitUI";
+import { LinearGradient } from "expo-linear-gradient";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { useIsFocused } from "@react-navigation/native";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Animated,
-  Dimensions,
-  Image,
-  Pressable,
+  TouchableOpacity,
   ScrollView,
+  StyleSheet,
+  Text,
   View,
+  useWindowDimensions,
 } from "react-native";
-import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
+import MapView, { PROVIDER_GOOGLE } from "react-native-maps";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const CHANNEL = "private-LocationChannel";
-const BusPng = require("@/assets/images/bus.png");
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-// Each bus reports every 5 seconds: before this, an empty map means nothing.
-const FIRST_REPORT_MS = 8000;
-// Distance from the bottom of the screen to the bus card.
-const CARD_BOTTOM = 192;
+const position = ({ latitude, longitude }: Coordinate) => ({ latitude, longitude });
 
-type Bus = {
-  id: string | number;
-  latitude: number;
-  longitude: number;
-  trip?: Trip | null;
-  receivedAt: number;
-  isLive: boolean;
-  isNew?: boolean;
-};
-
-type Connection = "connecting" | "live" | "lost";
-
-const getBusName = (bus: Bus) => bus.trip?.plate ?? `Bus ${bus.id}`;
-
-const AnimatedBusMarker = ({
-  bus,
-  isSelected,
+function MapButton({
+  icon,
+  label,
   onPress,
+  active,
+  loading,
 }: {
-  bus: Bus;
-  isSelected: boolean;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  label: string;
   onPress: () => void;
-}) => {
-  const scaleAnim = useRef(new Animated.Value(bus.isNew ? 0 : 1)).current;
-  const ringAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (bus.isNew) {
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        useNativeDriver: true,
-        tension: 50,
-        friction: 4,
-      }).start();
-    }
-  }, [bus.isNew, scaleAnim]);
-
-  useEffect(() => {
-    if (isSelected) {
-      Animated.loop(
-        Animated.timing(ringAnim, {
-          toValue: 1,
-          duration: 2000,
-          useNativeDriver: true,
-        })
-      ).start();
-    } else {
-      ringAnim.setValue(0);
-    }
-  }, [isSelected, ringAnim]);
-
-  const ringScale = ringAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 2.5],
-  });
-
-  const ringOpacity = ringAnim.interpolate({
-    inputRange: [0, 0.7, 1],
-    outputRange: [0.6, 0.3, 0],
-  });
-
+  active?: boolean;
+  loading?: boolean;
+}) {
+  const { colors: c } = useMapTheme();
   return (
-    <Marker
-      coordinate={{ latitude: bus.latitude, longitude: bus.longitude }}
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={loading}
       onPress={onPress}
-      title={getBusName(bus)}
-      description={getTripStatus(bus.trip, bus.isLive).label}
-      anchor={{ x: 0.5, y: 0.5 }}
-      zIndex={isSelected ? 40 : 1}
+      style={[styles.control, shadow, { backgroundColor: active ? lime : c.surface }]}
     >
-      <Animated.View
-        style={{
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        {isSelected && (
-          <Animated.View
-            style={{
-              position: "absolute",
-              width: 80,
-              alignItems: "center",
-              justifyContent: "center",
-              height: 80,
-              borderRadius: 9999,
-              borderWidth: 2,
-              borderColor: "#3b82f6",
-              transform: [{ scale: ringScale }],
-              opacity: ringOpacity,
-            }}
-          />
-        )}
-
-        <Animated.View
-          style={{
-            transform: [{ scale: scaleAnim }],
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: 999,
-          }}
-        >
-          <View
-            className={`p-2 rounded-full border-2 ${
-              isSelected
-                ? "bg-blue-600 border-blue-400 shadow-lg"
-                : "bg-white border-neutral-300 shadow-md"
-            }`}
-            style={{
-              shadowColor: isSelected ? "#3b82f6" : "#000",
-              shadowOffset: { width: 0, height: isSelected ? 4 : 2 },
-              shadowOpacity: isSelected ? 0.4 : 0.1,
-              shadowRadius: isSelected ? 6 : 3,
-              elevation: isSelected ? 6 : 3,
-              padding: 2,
-            }}
-          >
-            <Image
-              source={BusPng}
-              style={{
-                width: 28,
-                height: 28,
-                tintColor: isSelected ? "white" : "#374151",
-              }}
-            />
-          </View>
-
-          <View
-            className={`absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full z-50 ${
-              isSelected ? "bg-white" : "bg-blue-600"
-            }`}
-          >
-            <Text
-              className={`text-xs font-bold ${
-                isSelected ? "text-blue-600" : "text-white"
-              }`}
-            >
-              {getBusName(bus).slice(-3).trim()}
-            </Text>
-          </View>
-        </Animated.View>
-      </Animated.View>
-    </Marker>
-  );
-};
-
-const BusInfoCard = ({
-  bus,
-  onClose,
-  onHeight,
-}: {
-  bus: Bus;
-  onClose: () => void;
-  onHeight: (height: number) => void;
-}) => {
-  const slideAnim = useRef(new Animated.Value(300)).current;
-
-  useEffect(() => {
-    Animated.spring(slideAnim, {
-      toValue: 0,
-      useNativeDriver: true,
-      tension: 50,
-      friction: 8,
-    }).start();
-  }, [slideAnim]);
-
-  const handleClose = () => {
-    Animated.timing(slideAnim, {
-      toValue: 300,
-      duration: 200,
-      useNativeDriver: true,
-    }).start(() => onClose());
-  };
-
-  const status = getTripStatus(bus.trip, bus.isLive);
-  const arrivalsMessage = getArrivalsMessage(bus.trip, bus.isLive);
-
-  return (
-    <Animated.View
-      style={{
-        transform: [{ translateY: slideAnim }],
-        bottom: CARD_BOTTOM,
-      }}
-      onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
-      className="absolute left-4 right-4"
-    >
-      <Card className="bg-white rounded-2xl p-4 shadow-xl border-0">
-        <View className="flex-row justify-between items-start mb-3">
-          <View className="flex-1">
-            <View className="flex-row items-center">
-              <Text className="text-xl font-bold text-neutral-900 mr-2">
-                {getBusName(bus)}
-              </Text>
-              <View className={`px-3 py-1 rounded-full ${status.color}`}>
-                <Text className="text-sm font-medium">{status.label}</Text>
-              </View>
-            </View>
-            {bus.trip?.route && (
-              <Text className="text-neutral-600 mt-1">{bus.trip.route}</Text>
-            )}
-            {bus.trip?.capacity && (
-              <Text className="text-neutral-600 mt-1">
-                Capacidad: {bus.trip.capacity} pasajeros
-              </Text>
-            )}
-          </View>
-          <Pressable
-            onPress={handleClose}
-            className="w-8 h-8 bg-neutral-100 rounded-full items-center justify-center"
-          >
-            <Text className="text-neutral-600 font-semibold">✕</Text>
-          </Pressable>
-        </View>
-
-        <View className="pt-3 border-t border-neutral-100">
-          <Text className="text-sm font-semibold text-neutral-900 mb-1">
-            Llegada estimada
-          </Text>
-          {arrivalsMessage ? (
-            <Text className="text-sm text-neutral-500">{arrivalsMessage}</Text>
-          ) : (
-            <ScrollView style={{ maxHeight: 108 }} nestedScrollEnabled>
-              {bus.trip?.arrivals?.map((arrival) => (
-                <View
-                  key={arrival.stop_id}
-                  className="flex-row justify-between items-center py-1.5"
-                >
-                  <Text
-                    className="flex-1 mr-3 text-sm text-neutral-700"
-                    numberOfLines={1}
-                  >
-                    {arrival.name}
-                  </Text>
-                  <Text className="text-sm font-semibold text-neutral-900">
-                    {formatArrival(arrival.eta_s)}
-                  </Text>
-                </View>
-              ))}
-            </ScrollView>
-          )}
-        </View>
-      </Card>
-    </Animated.View>
-  );
-};
-
-const BusChip = ({
-  bus,
-  isSelected,
-  onPress,
-}: {
-  bus: Bus;
-  isSelected: boolean;
-  onPress: () => void;
-}) => {
-  const scaleAnim = useRef(new Animated.Value(bus.isNew ? 0 : 1)).current;
-
-  useEffect(() => {
-    if (bus.isNew) {
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        useNativeDriver: true,
-        tension: 60,
-        friction: 6,
-      }).start();
-    }
-  }, [bus.isNew, scaleAnim]);
-
-  return (
-    <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
-      <Pressable
-        onPress={onPress}
-        className={`px-4 py-3 rounded-2xl min-w-[80px] items-center shadow-sm ${
-          isSelected
-            ? "bg-blue-600 shadow-lg"
-            : "bg-white border border-neutral-200"
-        }`}
-        style={{
-          shadowColor: isSelected ? "#3b82f6" : "#000",
-          shadowOffset: { width: 0, height: isSelected ? 4 : 2 },
-          shadowOpacity: isSelected ? 0.3 : 0.1,
-          shadowRadius: isSelected ? 8 : 4,
-          elevation: isSelected ? 8 : 2,
-        }}
-      >
-        <Text
-          className={`font-bold text-sm ${
-            isSelected ? "text-white" : "text-neutral-900"
-          }`}
-        >
-          {getBusName(bus)}
-        </Text>
-        <Text
-          className={`text-xs mt-1 ${
-            isSelected ? "text-blue-100" : "text-neutral-600"
-          }`}
-        >
-          {getTripStatus(bus.trip, bus.isLive).label}
-        </Text>
-      </Pressable>
-    </Animated.View>
-  );
-};
-
-export default function HomeScreen() {
-  const [buses, setBuses] = useState<Record<string | number, Bus>>({});
-  const [selectedBusId, setSelectedBusId] = useState<string | number | null>(
-    null
-  );
-  const [connection, setConnection] = useState<Connection>("connecting");
-  const [cardHeight, setCardHeight] = useState(0);
-  const [hasInitialCameraSet, setHasInitialCameraSet] = useState(false);
-
-  const mapRef = useRef<MapView>(null);
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-
-  const isAppActive = useAppActive();
-  const { isAllowed: canShowUser, isLocating, locate } = useMyLocation();
-  const {
-    data: schedules,
-    isLoading: schedulesLoading,
-    error: schedulesError,
-    reload: reloadSchedules,
-  } = useTodaySchedule();
-
-  const isLive = connection === "live";
-  const [isSearching, setIsSearching] = useState(true);
-  const serviceActive = isWithinAnyWindow(schedules);
-
-  useEffect(() => {
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 800,
-      useNativeDriver: true,
-    }).start();
-  }, [fadeAnim]);
-
-  useEffect(() => {
-    if (!isLive) {
-      setIsSearching(true);
-      return;
-    }
-    const timeout = setTimeout(() => setIsSearching(false), FIRST_REPORT_MS);
-    return () => clearTimeout(timeout);
-  }, [isLive]);
-
-  useFocusEffect(
-    useCallback(() => {
-      // Android freezes the connection while the phone is locked.
-      if (!isAppActive) return;
-      let mounted = true;
-      let state: Connection = "connecting";
-      const update = (next: Connection) => {
-        if (!mounted) return;
-        if (next === "live" && state === "lost") void reloadSchedules();
-        state = next;
-        setConnection(next);
-      };
-
-      const connectWebSocket = async () => {
-        try {
-          await connectToPrivateChannel(
-            CHANNEL,
-            (payload: LocationPayload) => {
-              const { location } = payload;
-              const id = payload.transport_unit_id;
-              if (
-                id == null ||
-                location?.latitude == null ||
-                location?.longitude == null
-              )
-                return;
-
-              setBuses((prev) => {
-                const isNewBus = !prev[id];
-                return {
-                  ...prev,
-                  [id]: {
-                    id,
-                    latitude: location.latitude,
-                    longitude: location.longitude,
-                    trip: payload.trip,
-                    receivedAt: Date.now(),
-                    isLive: true,
-                    isNew: isNewBus,
-                  },
-                };
-              });
-
-              if (mounted) {
-                setTimeout(() => {
-                  setBuses((prevBuses) => ({
-                    ...prevBuses,
-                    [id]: { ...prevBuses[id], isNew: false },
-                  }));
-                }, 1000);
-              }
-            },
-            (connected) => {
-              if (connected) update("live");
-              else if (state === "live") update("lost");
-            }
-          );
-        } catch (error) {
-          console.log("Error conectando WebSocket:", error);
-          update("lost");
-        }
-      };
-
-      void connectWebSocket();
-
-      const markLostBuses = () =>
-        setBuses((prev) => {
-          const lost = Object.values(prev).filter(
-            (bus) => bus.isLive && Date.now() - bus.receivedAt > SIGNAL_LOST_MS
-          );
-          if (lost.length === 0) return prev;
-          const next = { ...prev };
-          lost.forEach((bus) => (next[bus.id] = { ...bus, isLive: false }));
-          return next;
-        });
-      markLostBuses();
-      const signalTimer = setInterval(markLostBuses, 5000);
-
-      return () => {
-        mounted = false;
-        clearInterval(signalTimer);
-        disconnectWS();
-        setConnection("connecting");
-      };
-    }, [isAppActive, reloadSchedules])
-  );
-
-  useEffect(() => {
-    if (!hasInitialCameraSet && !selectedBusId) {
-      const busList = Object.values(buses);
-      if (busList.length > 0) {
-        const firstBus = busList[0];
-        setTimeout(() => {
-          mapRef.current?.animateCamera(
-            {
-              center: {
-                latitude: firstBus.latitude,
-                longitude: firstBus.longitude,
-              },
-              zoom: 14,
-            },
-            { duration: 1000 }
-          );
-          setHasInitialCameraSet(true);
-        }, 300);
-      }
-    }
-  }, [buses, hasInitialCameraSet, selectedBusId]);
-
-  const busList = useMemo(() => Object.values(buses), [buses]);
-  const totalBuses = busList.filter((bus) => bus.isLive).length;
-  const selectedBus = selectedBusId ? buses[selectedBusId] : null;
-
-  useEffect(() => {
-    if (selectedBusId && selectedBus) {
-      setTimeout(() => {
-        mapRef.current?.animateCamera(
-          {
-            center: {
-              latitude: selectedBus.latitude,
-              longitude: selectedBus.longitude,
-            },
-            zoom: 17,
-          },
-          { duration: 1000 }
-        );
-      }, 100);
-    }
-  }, [
-    selectedBus?.latitude,
-    selectedBus?.longitude,
-    selectedBusId,
-    selectedBus,
-  ]);
-
-  const handleSelectBus = useCallback(
-    (busId: string | number) => {
-      const bus = buses[busId];
-      if (!bus) return;
-
-      setSelectedBusId(busId);
-
-      setTimeout(() => {
-        mapRef.current?.animateCamera(
-          {
-            center: {
-              latitude: bus.latitude,
-              longitude: bus.longitude,
-            },
-            zoom: 17,
-          },
-          { duration: 800 }
-        );
-      }, 100);
-    },
-    [buses]
-  );
-
-  const handleCloseBusInfo = useCallback(() => {
-    setSelectedBusId(null);
-  }, []);
-
-  const handleLocateMe = useCallback(async () => {
-    const position = await locate();
-    if (!position) return;
-
-    // Otherwise the next bus position would take the camera away.
-    setSelectedBusId(null);
-    setHasInitialCameraSet(true);
-
-    setTimeout(() => {
-      mapRef.current?.animateCamera(
-        { center: position, zoom: 16 },
-        { duration: 800 }
-      );
-    }, 100);
-  }, [locate]);
-
-  return (
-    <Animated.View
-      style={{ opacity: fadeAnim }}
-      className="flex-1 bg-neutral-50"
-    >
-      <MapView
-        ref={mapRef}
-        provider={PROVIDER_GOOGLE}
-        style={{ flex: 1 }}
-        initialRegion={{
-          latitude: -6.7134,
-          longitude: -79.9084,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
-        showsUserLocation={canShowUser}
-        showsMyLocationButton={false}
-        showsCompass={false}
-        toolbarEnabled={false}
-        mapPadding={{
-          top: 100,
-          right: 20,
-          bottom: selectedBus ? CARD_BOTTOM + cardHeight : 120,
-          left: 20,
-        }}
-      >
-        {busList.map((bus) => (
-          <AnimatedBusMarker
-            key={String(bus.id)}
-            bus={bus}
-            isSelected={selectedBusId === bus.id}
-            onPress={() => handleSelectBus(bus.id)}
-          />
-        ))}
-      </MapView>
-
-      <View className="absolute top-12 left-4 right-4">
-        <Card className="bg-white/95 backdrop-blur rounded-2xl px-4 py-3 shadow-lg border-0">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center">
-              <View
-                className={`w-3 h-3 rounded-full mr-2 ${
-                  isLive
-                    ? "bg-green-500"
-                    : connection === "lost"
-                      ? "bg-red-500"
-                      : "bg-amber-500"
-                }`}
-              />
-              <Text className="text-base font-bold text-neutral-900">
-                {connection === "lost"
-                  ? "Sin conexión. Reintentando…"
-                  : connection === "connecting"
-                    ? "Conectando…"
-                    : isSearching && busList.length === 0
-                      ? "Buscando buses…"
-                      : totalBuses === 1
-                        ? "1 bus activo"
-                        : `${totalBuses} buses activos`}
-              </Text>
-            </View>
-            {isLive && (
-              <View className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            )}
-          </View>
-        </Card>
-      </View>
-
-      <Pressable
-        onPress={handleLocateMe}
-        disabled={isLocating}
-        accessibilityRole="button"
-        accessibilityLabel="Ver mi ubicación"
-        className="absolute top-32 right-4 w-12 h-12 rounded-full bg-white items-center justify-center"
-        style={{
-          shadowColor: "#000",
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.15,
-          shadowRadius: 4,
-          elevation: 4,
-        }}
-      >
-        {isLocating ? (
-          <ActivityIndicator size="small" color="#2563eb" />
-        ) : (
-          <MaterialIcons
-            name={canShowUser ? "my-location" : "location-disabled"}
-            size={24}
-            color={canShowUser ? "#2563eb" : "#737373"}
-          />
-        )}
-      </Pressable>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        className="absolute bottom-28 left-0"
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          gap: 12,
-          minWidth: SCREEN_WIDTH,
-        }}
-      >
-        {busList.map((bus) => (
-          <BusChip
-            key={String(bus.id)}
-            bus={bus}
-            isSelected={selectedBusId === bus.id}
-            onPress={() => handleSelectBus(bus.id)}
-          />
-        ))}
-
-        {isLive && !isSearching && busList.length === 0 && !schedulesLoading && (
-          <Card className="bg-white/95 rounded-2xl px-4 py-3 shadow-md">
-            <Text className="text-neutral-600 font-medium">
-              No hay buses disponibles
-            </Text>
-          </Card>
-        )}
-      </ScrollView>
-
-      {selectedBus && (
-        <BusInfoCard
-          bus={selectedBus}
-          onClose={handleCloseBusInfo}
-          onHeight={setCardHeight}
-        />
+      {loading ? (
+        <ActivityIndicator color={c.primary} />
+      ) : (
+        <Ionicons name={icon} color={active ? ink : c.text} size={23} />
       )}
-
-      {isLive &&
-        !isSearching &&
-        !serviceActive &&
-        !schedulesLoading &&
-        !schedulesError &&
-        busList.length === 0 && (
-          <View className="absolute bottom-44 left-4 right-4">
-            <Card className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
-              <Text className="text-amber-800 font-medium text-center">
-                ⏰ Servicio fuera de horario
-              </Text>
-            </Card>
-          </View>
-        )}
-
-      {isLive && schedulesError && (
-        <View className="absolute bottom-44 left-4 right-4">
-          <Card className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
-            <Text className="text-red-800 font-medium text-center">
-              ⚠️ Error cargando horarios
-            </Text>
-          </Card>
-        </View>
-      )}
-    </Animated.View>
+    </TouchableOpacity>
   );
 }
+
+export default function HomeScreen() {
+  const { colors: c, mapStyle, mode } = useMapTheme();
+  const focused = useIsFocused();
+  const router = useRouter();
+  const { top } = useSafeAreaInsets();
+  const [satellite, setSatellite] = useState(false);
+  const { isAllowed, isLocating, locate } = useMyLocation();
+  const { buses, list, count, status, connection, empty, schedules } = useLiveBuses();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const { height, width } = useWindowDimensions();
+  const compact = expanded || height < 660;
+  const padding = useMemo(
+    () => ({ top: Math.ceil(top) + (compact ? 10 : 72), bottom: 28, left: 0, right: 0 }),
+    [top, compact]
+  );
+  const [follow, setFollow] = useState(false);
+  const [ready, setReady] = useState(false);
+  const map = useRef<MapView>(null);
+  const framed = useRef<string | null>(null);
+  const [overviewRequest, setOverviewRequest] = useState(0);
+  const selected = selectedId != null ? buses[selectedId] : undefined;
+  const connected = connection === "live";
+  const live = connected && !!selected?.isLive;
+  const assignment = selected ? assignedRoute(schedules, selected) : null;
+  const { line, message, retry } = useBusRoute(assignment);
+  const journey = useMemo(
+    () =>
+      selected && line
+        ? getJourney(line, selected, selected.trip, live, selected.history)
+        : undefined,
+    [line, selected, live]
+  );
+
+  function select(id: string | null) {
+    setSelectedId(id);
+    setExpanded(false);
+    setFollow(false);
+    framed.current = null;
+  }
+
+  function center(point: Coordinate, zoom = 16) {
+    map.current?.animateCamera({ center: position(point), zoom }, { duration: 450 });
+  }
+
+  async function locateMe() {
+    const point = await locate();
+    if (!point) return;
+    setFollow(false);
+    framed.current = "manual";
+    center(point);
+  }
+
+  function overview() {
+    framed.current = null;
+    setFollow(false);
+    setExpanded(false);
+    setOverviewRequest((value) => value + 1);
+  }
+
+  const fit = useCallback(
+    (bus: Bus) => {
+      if (!line?.length) return center(bus, 15);
+      map.current?.fitToCoordinates(
+        [...line.path, ...line.stations.map((s) => s.point), position(bus)],
+        {
+          edgePadding: { top: 45, right: 86, bottom: 33, left: 35 },
+          animated: true,
+        }
+      );
+    },
+    [line]
+  );
+
+  // Fit on selection, a new route or a change in sheet size. Subsequent reports
+  // leave the student's zoom and pan intact unless they chose to follow.
+  useEffect(() => {
+    if (!ready || !focused || !list.length) return;
+    if (follow && live) return;
+    const key = selected
+      ? `${selected.id}/${assignment?.name}/${line?.length}/${expanded}`
+      : "fleet";
+    if (framed.current === key || framed.current === "manual") return;
+    const frame = requestAnimationFrame(() => {
+      framed.current = key;
+      if (selected) fit(selected);
+      else {
+        const visible = list.filter((bus) => bus.isLive);
+        if (visible.length > 1) {
+          map.current?.fitToCoordinates(visible.map(position), {
+            edgePadding: { top: 35, right: 75, bottom: 38, left: 38 },
+            animated: true,
+          });
+        } else center(visible[0] ?? list[0], 14);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [
+    ready,
+    focused,
+    list,
+    selected,
+    follow,
+    live,
+    line,
+    fit,
+    assignment?.name,
+    expanded,
+    overviewRequest,
+  ]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.background }}>
+      {focused && <StatusBar style={mode === "dark" ? "light" : "dark"} />}
+      <View style={{ flex: 1 }}>
+        <MapView
+          ref={map}
+          style={StyleSheet.absoluteFill}
+          provider={PROVIDER_GOOGLE}
+          initialRegion={initialRegion}
+          onMapReady={() => setReady(true)}
+          moveOnMarkerPress={false}
+          showsUserLocation={isAllowed}
+          showsMyLocationButton={false}
+          showsCompass={false}
+          rotateEnabled={false}
+          toolbarEnabled={false}
+          customMapStyle={satellite ? [] : mapStyle}
+          mapType={satellite ? "hybrid" : "standard"}
+          mapPadding={padding}
+          userInterfaceStyle={mode}
+          onPanDrag={() => {
+            if (follow) setFollow(false);
+          }}
+        >
+          {line && <RouteLayer line={line} journey={journey} />}
+          {list.map((bus) => (
+            <BusMarker
+              key={bus.id}
+              line={selectedId === bus.id ? line : undefined}
+              journey={selectedId === bus.id ? journey : undefined}
+              followMap={
+                selectedId === bus.id && follow && live && ready && focused ? map : undefined
+              }
+              bus={bus}
+              live={connected && bus.isLive}
+              selected={selectedId === bus.id}
+              onPress={() => select(bus.id)}
+            />
+          ))}
+        </MapView>
+
+        <LinearGradient
+          pointerEvents="none"
+          colors={[c.background, c.background + "00"]}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            height: top + (compact ? 14 : 85),
+          }}
+        />
+        {!compact && (
+          <View pointerEvents="none" style={[styles.header, { top: top + 12 }]}>
+            <View
+              style={[
+                styles.brand,
+                shadow,
+                { backgroundColor: ink, paddingRight: width < 370 ? 8 : 18 },
+              ]}
+            >
+              <Brand inverse compact={width < 370} />
+            </View>
+            <View style={[ui.row, styles.status, shadow, { backgroundColor: c.surface }]}>
+              <View
+                style={{
+                  borderRadius: 9,
+                  padding: 4,
+                  backgroundColor: connected && count ? c.success : c.background,
+                }}
+              >
+                <View
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor:
+                      connected && count ? c.positive : connection === "lost" ? c.warning : c.muted,
+                  }}
+                />
+              </View>
+              <Text
+                maxFontSizeMultiplier={1.2}
+                style={{ fontFamily: font.bold, color: c.text, fontSize: 13, flexShrink: 1 }}
+              >
+                {status}
+              </Text>
+            </View>
+          </View>
+        )}
+        <View style={styles.controls}>
+          {!expanded && (
+            <MapButton
+              label={satellite ? "Ver mapa base" : "Ver satélite"}
+              icon="layers-outline"
+              active={satellite}
+              onPress={() => setSatellite(!satellite)}
+            />
+          )}
+          {selected && (
+            <MapButton label="Ver recorrido completo" icon="expand-outline" onPress={overview} />
+          )}
+          <MapButton
+            label="Ver mi ubicación"
+            icon="locate-outline"
+            loading={isLocating}
+            onPress={locateMe}
+          />
+        </View>
+      </View>
+      {selected ? (
+        <BusDetails
+          key={selected.id}
+          bus={selected}
+          live={live}
+          name={assignment?.name}
+          line={line}
+          journey={journey}
+          message={message}
+          retry={retry}
+          expanded={expanded}
+          following={follow && live}
+          onFollow={() => {
+            setExpanded(false);
+            if (live) setFollow(!follow);
+            else {
+              setFollow(false);
+              framed.current = "manual";
+              requestAnimationFrame(() => center(selected));
+            }
+          }}
+          onExpand={() => setExpanded(!expanded)}
+          onClose={() => select(null)}
+          onStop={(point) => {
+            setFollow(false);
+            setExpanded(false);
+            framed.current = "manual";
+            requestAnimationFrame(() => center(point, 17));
+          }}
+        />
+      ) : (
+        <View
+          style={[
+            ui.sheet,
+            { backgroundColor: c.surface, paddingTop: 19, paddingBottom: 6, gap: 13 },
+          ]}
+        >
+          <View style={[ui.row, { paddingHorizontal: 20, justifyContent: "space-between" }]}>
+            <Text style={[ui.heading, { color: c.text, flexShrink: 1, fontSize: 21 }]}>
+              {list.length ? "Buses del campus" : "Transporte UNPRG"}
+            </Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => router.navigate("/(main)/schedule")}
+              hitSlop={10}
+              style={[ui.row, { gap: 4 }]}
+            >
+              <Text style={[ui.link, { color: c.primary }]}>Horarios</Text>
+              <Ionicons name="arrow-forward" size={16} color={c.primary} />
+            </TouchableOpacity>
+          </View>
+          {list.length ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 17, gap: 12, flexGrow: 1 }}
+            >
+              {list.map((bus) => {
+                const { label, tone } = getTripStatus(bus.trip, connected && bus.isLive);
+                return (
+                  <TouchableOpacity
+                    activeOpacity={0.78}
+                    accessibilityRole="button"
+                    key={bus.id}
+                    onPress={() => select(bus.id)}
+                    style={[
+                      styles.chip,
+                      { backgroundColor: c.background },
+                      list.length === 1 ? { flex: 1 } : { width: 285 },
+                    ]}
+                  >
+                    <View style={[ui.icon, { backgroundColor: ink }]}>
+                      <Ionicons name="bus" color={lime} size={24} />
+                    </View>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={[ui.row, { gap: 7 }]}>
+                        <Text style={{ color: c.text, fontFamily: font.display, fontSize: 16 }}>
+                          {busName(bus)}
+                        </Text>
+                        <Text
+                          style={{
+                            color: c[tone],
+                            fontFamily: font.bold,
+                            fontSize: 12,
+                            flexShrink: 1,
+                          }}
+                        >
+                          {label}
+                        </Text>
+                      </View>
+                      <Text style={[ui.small, { color: c.muted }]} numberOfLines={1}>
+                        {bus.trip?.route || "Sin ruta asignada"}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 17,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: lime,
+                      }}
+                    >
+                      <Ionicons name="arrow-forward" size={19} color={ink} />
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <View style={[ui.row, { paddingHorizontal: 20, paddingBottom: 8 }]}>
+              {empty || connection === "lost" ? (
+                <Ionicons
+                  name={connection === "lost" ? "cloud-offline-outline" : "time-outline"}
+                  color={c.muted}
+                  size={21}
+                />
+              ) : (
+                <ActivityIndicator color={c.primary} />
+              )}
+              <Text style={[ui.body, { color: c.muted, flex: 1 }]}>
+                {empty ||
+                  (connection === "lost"
+                    ? "Intentando recuperar la conexión…"
+                    : "Localizando buses…")}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    position: "absolute",
+    left: 15,
+    right: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 9,
+  },
+  brand: { borderRadius: 28, padding: 8 },
+  status: { borderRadius: 25, paddingVertical: 12, paddingHorizontal: 13, flexShrink: 1, gap: 7 },
+  controls: { position: "absolute", right: 15, bottom: 46, gap: 10 },
+  control: {
+    width: 46,
+    height: 46,
+    borderRadius: 24,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  chip: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 21 },
+});

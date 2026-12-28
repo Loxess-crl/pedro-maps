@@ -1,26 +1,24 @@
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Text } from "@/components/ui/text";
+import { Action, Field, Screen, StateMessage, ui } from "@/components/TransitUI";
+import { font, ink, lime, useMapTheme } from "@/components/map/theme";
 import { useAuth } from "@/hooks/use-auth";
 import { User } from "@/interfaces/user.interface";
 import { getApiErrorMessage } from "@/services/axiosClient";
 import { getMe, UpdateMePayload, updateMe } from "@/services/userService";
-import { Ionicons, MaterialIcons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
-import React, { useEffect, useState } from "react";
+
+import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useState } from "react";
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
-  StatusBar,
+  Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 const ROLE_LABELS: Record<string, string> = {
   admin: "Administrador",
@@ -75,6 +73,7 @@ const ProfilePage = () => {
         phone: updatedData.phone?.trim() || null,
       };
 
+      setSaving(true);
       await updateMe(payload);
       await fetchUser();
 
@@ -83,11 +82,10 @@ const ProfilePage = () => {
     } catch (error) {
       Alert.alert(
         "Error",
-        getApiErrorMessage(
-          error,
-          "No se pudo actualizar el perfil. Inténtalo de nuevo."
-        )
+        getApiErrorMessage(error, "No se pudo actualizar el perfil. Inténtalo de nuevo.")
       );
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -121,431 +119,139 @@ const ProfilePage = () => {
     return `${user.name?.charAt(0)}${user.ln_pat?.charAt(0)}`.toUpperCase();
   };
 
-  const renderLoadingState = () => (
-    <View className="flex-1 bg-slate-50">
-      <StatusBar barStyle="light-content" backgroundColor="#6366f1" />
-      <LinearGradient
-        colors={["#2873b4", "#7bd2e6"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        className="pt-12 pb-8 px-5"
-      >
-        <SafeAreaView>
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1">
-              <Text className="text-white text-3xl font-bold mb-1">Perfil</Text>
-              <Text className="text-white/80 text-base">
-                Información personal
-              </Text>
-            </View>
-            <View className="bg-white/20 rounded-2xl p-3">
-              <MaterialIcons name="person" size={32} color="white" />
-            </View>
-          </View>
-        </SafeAreaView>
-      </LinearGradient>
-
-      <ScrollView className="flex-1 -mt-4">
-        <View className="bg-white rounded-t-3xl pt-6 min-h-full px-5">
-          {/* Avatar skeleton */}
-          <View className="items-center mb-6">
-            <Skeleton className="w-24 h-24 rounded-full bg-slate-200 mb-4" />
-            <Skeleton className="w-48 h-6 bg-slate-200 rounded mb-2" />
-            <Skeleton className="w-32 h-4 bg-slate-200 rounded" />
-          </View>
-
-          {/* Cards skeleton */}
-          {Array.from({ length: 3 }).map((_, index) => (
-            <Card key={index} className="mb-4 border-0 shadow-sm">
-              <CardContent className="p-4">
-                <Skeleton className="w-full h-16 bg-slate-200 rounded" />
-              </CardContent>
-            </Card>
-          ))}
-        </View>
-      </ScrollView>
-    </View>
-  );
-
-  const renderErrorState = () => (
-    <View className="flex-1 bg-slate-50">
-      <StatusBar barStyle="light-content" backgroundColor="#6366f1" />
-      <LinearGradient
-        colors={["#6366f1", "#8b5cf6"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        className="pt-12 pb-8 px-5"
-      >
-        <SafeAreaView>
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1">
-              <Text className="text-white text-3xl font-bold mb-1">Perfil</Text>
-              <Text className="text-white/80 text-base">
-                Información personal
-              </Text>
-            </View>
-            <View className="bg-white/20 rounded-2xl p-3">
-              <MaterialIcons name="person" size={32} color="white" />
-            </View>
-          </View>
-        </SafeAreaView>
-      </LinearGradient>
-
-      <View className="flex-1 bg-white rounded-t-3xl -mt-4 items-center justify-center px-8">
-        <View className="bg-red-50 rounded-3xl p-8 mb-8">
-          <View className="bg-white rounded-2xl p-6 shadow-sm">
-            <MaterialIcons name="error-outline" size={64} color="#ef4444" />
-          </View>
-        </View>
-
-        <Text className="text-slate-900 text-2xl font-bold text-center mb-3">
-          Error al cargar perfil
-        </Text>
-        <Text className="text-slate-600 text-base text-center leading-6 mb-8 max-w-xs opacity-80">
-          {error ||
-            "No se pudo cargar la información del perfil. Verifica tu conexión."}
-        </Text>
-
-        <TouchableOpacity
-          onPress={fetchUser}
-          className="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl px-8 py-4 shadow-lg"
-          activeOpacity={0.8}
-        >
-          <View className="flex-row items-center">
-            <Ionicons name="refresh" size={20} color="white" />
-            <Text className="text-white font-semibold text-base ml-2">
-              Reintentar
-            </Text>
-          </View>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-
-  const renderEditModal = () => (
-    <Modal
-      visible={isEditModalVisible}
-      onRequestClose={() => setIsEditModalVisible(false)}
-      animationType="slide"
-      presentationStyle="pageSheet"
-    >
-      <View className="flex-1 bg-white">
-        <View className="flex-row items-center justify-between p-4 border-b border-gray-200">
-          <TouchableOpacity onPress={() => setIsEditModalVisible(false)}>
-            <Text className="text-blue-600 text-base font-semibold">
-              Cancelar
-            </Text>
-          </TouchableOpacity>
-          <Text className="text-lg font-bold text-gray-900">Editar Perfil</Text>
-          <TouchableOpacity
-            onPress={() => handleUpdateProfile(editFormData)}
-            className="bg-blue-600 px-4 py-2 rounded-lg"
-          >
-            <Text className="text-white font-semibold">Guardar</Text>
-          </TouchableOpacity>
-        </View>
-
-        <ScrollView className="flex-1 p-4">
-          <View className="space-y-4">
-            <View>
-              <Label className="text-gray-700 font-medium mb-2">Nombre</Label>
-              <Input
-                value={editFormData.name}
-                onChangeText={(text) =>
-                  setEditFormData((prev) => ({ ...prev, name: text }))
-                }
-                placeholder="Ingresa tu nombre"
-                className="border border-gray-300 rounded-lg px-3 py-2"
-              />
-            </View>
-
-            <View>
-              <Label className="text-gray-700 font-medium mb-2">
-                Apellido Paterno
-              </Label>
-              <Input
-                value={editFormData.ln_pat}
-                onChangeText={(text) =>
-                  setEditFormData((prev) => ({ ...prev, ln_pat: text }))
-                }
-                placeholder="Ingresa tu apellido paterno"
-                className="border border-gray-300 rounded-lg px-3 py-2"
-              />
-            </View>
-
-            <View>
-              <Label className="text-gray-700 font-medium mb-2">
-                Apellido Materno
-              </Label>
-              <Input
-                value={editFormData.ln_mat}
-                onChangeText={(text) =>
-                  setEditFormData((prev) => ({ ...prev, ln_mat: text }))
-                }
-                placeholder="Ingresa tu apellido materno"
-                className="border border-gray-300 rounded-lg px-3 py-2"
-              />
-            </View>
-
-            <View>
-              <Label className="text-gray-700 font-medium mb-2">Teléfono</Label>
-              <Input
-                value={editFormData.phone ?? ""}
-                onChangeText={(text) =>
-                  setEditFormData((prev) => ({ ...prev, phone: text }))
-                }
-                placeholder="Ingresa tu teléfono"
-                keyboardType="phone-pad"
-                className="border border-gray-300 rounded-lg px-3 py-2"
-              />
-            </View>
-
-            <View>
-              <Label className="text-gray-700 font-medium mb-2">Email</Label>
-              <Input
-                value={editFormData.email}
-                editable={false}
-                className="border border-gray-300 rounded-lg px-3 py-2"
-              />
-            </View>
-          </View>
-        </ScrollView>
-      </View>
-    </Modal>
-  );
-
-  if (isLoading) {
-    return renderLoadingState();
-  }
-
-  if (error || !user) {
-    return renderErrorState();
-  }
-
+  const [saving, setSaving] = useState(false);
+  const { colors: c } = useMapTheme();
+  const fields = [
+    ["name", "Nombres"],
+    ["ln_pat", "Apellido paterno"],
+    ["ln_mat", "Apellido materno"],
+    ["email", "Correo electrónico"],
+    ["phone", "Teléfono"],
+  ] as const;
   return (
-    <View className="flex-1 bg-slate-50">
-      <StatusBar barStyle="light-content" backgroundColor="#6366f1" />
-
-      {/* Header con gradiente */}
-      <LinearGradient
-        colors={["#2873b4", "#7bd2e6"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        className="pt-12 pb-8 px-5"
-      >
-        <SafeAreaView>
-          <View className="flex-row items-center justify-between mb-4">
-            <View className="flex-1">
-              <Text className="text-white text-3xl font-bold mb-1">Perfil</Text>
-              <Text className="text-white/80 text-base">
-                Información personal
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={openEditModal}
-              className="bg-white/20 rounded-2xl p-3"
-            >
-              <MaterialIcons name="edit" size={32} color="white" />
-            </TouchableOpacity>
-          </View>
-        </SafeAreaView>
-      </LinearGradient>
-
-      {/* Content */}
-      <ScrollView
-        className="flex-1 -mt-4"
-        refreshControl={
-          <RefreshControl
-            refreshing={isLoading}
-            onRefresh={fetchUser}
-            colors={["#6366f1"]}
-            tintColor="#6366f1"
-            progressBackgroundColor="#ffffff"
-          />
-        }
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 100 }}
-      >
-        <View className="bg-white rounded-t-3xl pt-6 min-h-full">
-          {/* Profile Avatar & Basic Info */}
-          <View className="items-center mb-8 px-5">
-            <View className="mb-4">
-              <View className="w-24 h-24 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full items-center justify-center shadow-lg">
-                <Text className="text-white text-2xl font-bold">
+    <Screen title="Mi perfil">
+      {error || !user ? (
+        <StateMessage
+          loading={isLoading}
+          title={error || "Perfil no disponible"}
+          icon="person-outline"
+          retry={fetchUser}
+        />
+      ) : (
+        <ScrollView
+          contentContainerStyle={ui.stack}
+          refreshControl={
+            <RefreshControl refreshing={isLoading} onRefresh={fetchUser} tintColor={c.primary} />
+          }
+        >
+          <View style={[ui.card, { backgroundColor: ink, padding: 22 }]}>
+            <View style={[ui.row, { justifyContent: "space-between" }]}>
+              <View
+                style={{
+                  backgroundColor: lime,
+                  width: 64,
+                  height: 64,
+                  borderRadius: 25,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ color: ink, fontFamily: font.display, fontSize: 25 }}>
                   {getUserInitials(user)}
                 </Text>
               </View>
-            </View>
-
-            <Text className="text-2xl font-bold text-gray-900 text-center">
-              {user.name} {user.ln_pat} {user.ln_mat}
-            </Text>
-            <Text className="text-gray-600 text-base mt-1">{user.email}</Text>
-
-            {/* Role Badges */}
-            <View className="flex-row flex-wrap gap-2 mt-3">
-              {user.roles.map((role) => (
-                <Badge
-                  key={role.id}
-                  className="px-3 py-1 rounded-full bg-gray-500"
-                >
-                  <Text className="text-white text-xs font-semibold">
-                    {(ROLE_LABELS[role.name] ?? role.name).toUpperCase()}
-                  </Text>
-                </Badge>
-              ))}
-            </View>
-          </View>
-
-          {/* User Information Cards */}
-          <View className="px-5 space-y-4">
-            {/* Personal Information */}
-            <Card className="border-0 shadow-sm rounded-2xl">
-              <CardHeader className="pb-3">
-                <View className="flex-row items-center">
-                  <View className="bg-blue-100 rounded-full p-2 mr-3">
-                    <MaterialIcons name="person" size={20} color="#3b82f6" />
-                  </View>
-                  <Text className="text-lg font-semibold text-gray-900">
-                    Información Personal
-                  </Text>
-                </View>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <View className="space-y-3">
-                  <View className="flex-row items-center">
-                    <MaterialIcons name="badge" size={16} color="#6b7280" />
-                    <Text className="text-gray-500 text-sm ml-2 w-20">ID:</Text>
-                    <Text className="text-gray-900 font-medium flex-1">
-                      #{user.id}
-                    </Text>
-                  </View>
-
-                  <View className="flex-row items-center">
-                    <MaterialIcons
-                      name="person-outline"
-                      size={16}
-                      color="#6b7280"
-                    />
-                    <Text className="text-gray-500 text-sm ml-2 w-20">
-                      Nombre:
-                    </Text>
-                    <Text className="text-gray-900 font-medium flex-1">
-                      {user.name}
-                    </Text>
-                  </View>
-
-                  <View className="flex-row items-center">
-                    <MaterialIcons
-                      name="family-restroom"
-                      size={16}
-                      color="#6b7280"
-                    />
-                    <Text className="text-gray-500 text-sm ml-2 w-20">
-                      Apellidos:
-                    </Text>
-                    <Text className="text-gray-900 font-medium flex-1">
-                      {user.ln_pat} {user.ln_mat}
-                    </Text>
-                  </View>
-                </View>
-              </CardContent>
-            </Card>
-
-            {/* Contact Information */}
-            <Card className="border-0 shadow-sm rounded-2xl">
-              <CardHeader className="pb-3">
-                <View className="flex-row items-center">
-                  <View className="bg-green-100 rounded-full p-2 mr-3">
-                    <MaterialIcons
-                      name="contact-mail"
-                      size={20}
-                      color="#10b981"
-                    />
-                  </View>
-                  <Text className="text-lg font-semibold text-gray-900">
-                    Información de Contacto
-                  </Text>
-                </View>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <View className="space-y-3">
-                  <TouchableOpacity className="flex-row items-center">
-                    <MaterialIcons name="email" size={16} color="#6b7280" />
-                    <Text className="text-gray-500 text-sm ml-2 w-20">
-                      Email:
-                    </Text>
-                    <Text className="text-blue-600 font-medium flex-1 underline">
-                      {user.email}
-                    </Text>
-                  </TouchableOpacity>
-
-                  {user.phone && (
-                    <TouchableOpacity className="flex-row items-center">
-                      <MaterialIcons name="phone" size={16} color="#6b7280" />
-                      <Text className="text-gray-500 text-sm ml-2 w-20">
-                        Teléfono:
-                      </Text>
-                      <Text className="text-blue-600 font-medium flex-1 underline">
-                        {user.phone}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-
-                  {!user.phone && (
-                    <View className="flex-row items-center">
-                      <MaterialIcons name="phone" size={16} color="#6b7280" />
-                      <Text className="text-gray-500 text-sm ml-2 w-20">
-                        Teléfono:
-                      </Text>
-                      <Text className="text-gray-400 font-medium flex-1 italic">
-                        No registrado
-                      </Text>
-                    </View>
-                  )}
-                </View>
-              </CardContent>
-            </Card>
-
-            {/* Actions */}
-            <View className="gap-2 mt-6 mb-8">
               <TouchableOpacity
+                accessibilityLabel="Editar perfil"
+                accessibilityRole="button"
                 onPress={openEditModal}
-                className="border-2 border-blue-500 bg-primary rounded-2xl p-4"
-                activeOpacity={0.8}
+                style={[ui.icon, { backgroundColor: "#283750" }]}
               >
-                <View className="flex-row items-center justify-center">
-                  <MaterialIcons name="edit" size={20} color="#ffffff" />
-                  <Text className="text-white font-semibold text-base ml-2">
-                    Editar Perfil
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleLogout}
-                className="border-2 border-red-200 bg-red-50 rounded-2xl p-4"
-                activeOpacity={0.8}
-              >
-                <View className="flex-row items-center justify-center">
-                  <MaterialIcons name="logout" size={20} color="#ef4444" />
-                  <Text className="text-red-600 font-semibold text-base ml-2">
-                    Cerrar Sesión
-                  </Text>
-                </View>
+                <Ionicons name="pencil-outline" color="#fff" size={22} />
               </TouchableOpacity>
             </View>
-
-            {/* Extra padding for tab navigation */}
-            <View className="h-20" />
+            <View style={{ gap: 6 }}>
+              <Text style={[ui.heading, { color: "#fff", fontSize: 23 }]}>
+                {user.name} {user.ln_pat} {user.ln_mat}
+              </Text>
+              <Text style={[ui.small, { color: "#C3CFE3" }]}>{user.email}</Text>
+            </View>
+            <View style={[ui.row, { flexWrap: "wrap" }]}>
+              {user.roles.map((r) => (
+                <Text style={[ui.small, { color: lime }]} key={r.id}>
+                  {ROLE_LABELS[r.name] ?? r.name}
+                </Text>
+              ))}
+              <Text style={[ui.small, { color: "#C3CFE3" }]}>ID {user.id}</Text>
+            </View>
           </View>
-        </View>
-      </ScrollView>
-
-      {/* Edit Modal */}
-      {renderEditModal()}
-    </View>
+          <View style={[ui.card, { backgroundColor: c.surface }]}>
+            <Text style={[ui.heading, { color: c.text }]}>Datos personales</Text>
+            {fields.map(([key, label]) => (
+              <View style={{ gap: 4 }} key={key}>
+                <Text style={[ui.small, { color: c.muted }]}>{label}</Text>
+                <Text style={[ui.body, { color: c.text }]}>{user[key] || "Sin registrar"}</Text>
+              </View>
+            ))}
+          </View>
+          <Action label="Editar perfil" icon="create-outline" onPress={openEditModal} />
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={handleLogout}
+            style={[ui.row, { alignSelf: "center", minHeight: 48 }]}
+          >
+            <Ionicons name="log-out-outline" size={21} color={c.danger} />
+            <Text style={[ui.link, { color: c.danger }]}>Cerrar sesión</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      )}
+      <Modal
+        visible={isEditModalVisible}
+        animationType="slide"
+        onRequestClose={() => setIsEditModalVisible(false)}
+      >
+        <SafeAreaView style={{ backgroundColor: c.surface, flex: 1 }}>
+          <KeyboardAvoidingView
+            style={{ flex: 1 }}
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[ui.stack, { paddingTop: 16, gap: 17 }]}
+            >
+              <View style={[ui.row, { justifyContent: "space-between" }]}>
+                <Text style={[ui.heading, { fontSize: 25, color: c.text }]}>Editar perfil</Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancelar"
+                  onPress={() => setIsEditModalVisible(false)}
+                  style={[ui.icon, { backgroundColor: c.background }]}
+                >
+                  <Ionicons name="close" size={22} color={c.text} />
+                </TouchableOpacity>
+              </View>
+              {fields.map(([key, label]) => (
+                <Field
+                  key={key}
+                  label={label + (key === "phone" ? " (opcional)" : "")}
+                  value={editFormData[key] ?? ""}
+                  keyboardType={
+                    key === "phone" ? "phone-pad" : key === "email" ? "email-address" : "default"
+                  }
+                  autoCapitalize={key === "email" ? "none" : "words"}
+                  onChangeText={(value) => setEditFormData((data) => ({ ...data, [key]: value }))}
+                />
+              ))}
+              <Action
+                label="Guardar cambios"
+                icon="checkmark"
+                loading={saving}
+                onPress={() => handleUpdateProfile(editFormData)}
+              />
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
+    </Screen>
   );
 };
-
 export default ProfilePage;
